@@ -96,6 +96,59 @@ class ErrorSampleTest < Minitest::Test
     assert_equal ["id", "user[email]", "user[tags][]", "user[address][zip]"], names
   end
 
+  def test_param_shapes_give_each_name_a_type
+    upload = Struct.new(:original_filename, :tempfile).new("secret-report.pdf", nil)
+    names, types = Flare::ErrorSample.param_shapes(
+      "controller" => "users", "action" => "update",
+      "id" => "5", "page" => 2, "ratio" => 0.5, "admin" => true, "draft" => false, "note" => nil,
+      "token" => "[FILTERED]", "avatar" => upload, "when" => Time.utc(2026, 1, 1),
+      "user" => { "email" => "a@b.c", "tags" => ["x", "y"] }
+    )
+
+    assert_equal %w[id page ratio admin draft note token avatar when user[email] user[tags][]], names
+    assert_equal({
+      "id" => "string", "page" => "integer", "ratio" => "float", "admin" => "boolean", "draft" => "boolean",
+      "note" => "nil", "token" => "string", "avatar" => "file", "when" => "other",
+      "user[email]" => "string", "user[tags][]" => "array(2)",
+    }, types)
+  end
+
+  def test_param_shapes_keep_numeric_looking_strings_as_strings
+    _, types = Flare::ErrorSample.param_shapes("id" => "123", "price" => "9.99", "on" => "true")
+    assert_equal({ "id" => "string", "price" => "string", "on" => "string" }, types)
+  end
+
+  def test_param_shapes_cap_counts_at_twenty
+    _, types = Flare::ErrorSample.param_shapes(
+      "empty" => [], "twenty" => Array.new(20, "x"), "many" => Array.new(500, "x"),
+      "a" => { "b" => { "c" => { "small" => { "k" => 1 }, "big" => (1..21).to_h { |i| ["k#{i}", i] } } } }
+    )
+
+    assert_equal "array(0)", types["empty[]"]
+    assert_equal "array(20)", types["twenty[]"]
+    assert_equal "array(20+)", types["many[]"]
+    assert_equal "hash(1)", types["a[b][c][small]"]
+    assert_equal "hash(20+)", types["a[b][c][big]"]
+  end
+
+  def test_param_shapes_stop_at_the_depth_cap
+    names, types = Flare::ErrorSample.param_shapes("a" => { "b" => { "c" => { "d" => { "e" => "deep", "f" => "x" } } } })
+
+    assert_equal ["a[b][c][d]"], names
+    assert_equal({ "a[b][c][d]" => "hash(2)" }, types)
+  end
+
+  def test_param_shapes_mask_keys_and_stay_bounded
+    names, types = Flare::ErrorSample.param_shapes("jane@example.com" => 1, "12345" => "2", "user" => { "has space" => [1] })
+    assert_equal ["?", "?", "user[?][]"], names
+    assert_equal({ "?" => "string", "user[?][]" => "array(1)" }, types)
+
+    names, types = Flare::ErrorSample.param_shapes((1..150).to_h { |i| ["k#{i}", i] })
+    assert_equal Flare::ErrorSample::MAX_PARAM_NAMES, names.size
+    assert_equal Flare::ErrorSample::MAX_PARAM_NAMES, types.size
+    assert_equal names, types.keys
+  end
+
   def test_build_produces_json_with_the_sample_fields
     json = build(message: "Couldn't find User with 'id'=123")
     sample = JSON.parse(json)
@@ -107,8 +160,32 @@ class ErrorSampleTest < Minitest::Test
     assert_equal "UsersController#show", sample["operation"]
     assert_equal "sha1", sample["revision"]
     assert_equal ["id"], sample["params"]
+    assert_equal({ "id" => "string" }, sample["param_types"])
     assert_equal ["app/models/user.rb:save"], sample["frames"]
     assert_equal({ "file" => "app/models/user.rb", "line" => 10, "method" => "save", "app" => true }, sample["backtrace"].first)
+  end
+
+  def test_build_json_carries_param_types_but_no_values
+    secrets = { "email" => "jane@example.com", "password" => "hunter2", "card" => "4242424242424242",
+                "notes" => "x" * 37, "file" => Struct.new(:original_filename).new("tax-return.pdf") }
+    names, types = Flare::ErrorSample.param_shapes("user" => secrets, "ids" => %w[111 222])
+    json = build(params: names, param_types: types)
+
+    sample = JSON.parse(json)
+    assert_equal names, sample["params"]
+    assert_equal "array(2)", sample["param_types"]["ids[]"]
+    assert_equal "file", sample["param_types"]["user[file]"]
+    %w[jane@example.com hunter2 4242424242424242 xxxxx tax-return 111 222 37].each { |value| refute_includes json, value }
+  end
+
+  def test_build_drops_param_types_with_params_to_fit
+    frames = Array.new(200) { |i| Frame.new(file: "app/#{"x" * 1_200}/f#{i}.rb", line: i, method: "m", app: true) }
+    json = build(frames: frames)
+
+    refute_nil json
+    sample = JSON.parse(json)
+    assert_equal [], sample["params"]
+    assert_equal({}, sample["param_types"])
   end
 
   def test_build_stays_under_the_size_cap
@@ -133,13 +210,13 @@ class ErrorSampleTest < Minitest::Test
 
   private
 
-  def build(message: "boom", frames: nil)
+  def build(message: "boom", frames: nil, params: ["id"], param_types: { "id" => "string" })
     frames ||= [Frame.new(file: "app/models/user.rb", line: 10, method: "save", app: true),
                 Frame.new(file: "rack-3.0.0/lib/rack.rb", line: 1, method: "call", app: false)]
     Flare::ErrorSample.build(
       exception: RuntimeError.new(message), class_name: "RuntimeError", fingerprint: "abcdefabcdefabcd",
       frames: frames, handled: false, operation: "UsersController#show", occurred_at: Time.utc(2026, 11, 25),
-      revision: "sha1", host: "web-1", params: ["id"]
+      revision: "sha1", host: "web-1", params: params, param_types: param_types
     )
   end
 end
