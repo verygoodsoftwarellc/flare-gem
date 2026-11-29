@@ -17,7 +17,7 @@ module Flare
     MAX_MESSAGE_BYTES = 4_096
     MAX_PARAM_NAMES = 100
     MAX_NAME_BYTES = 200
-    MAX_PARAM_COUNT = 20
+    MAX_SHOWN_SIZE = 20
     MASK = "?"
 
     # Messages keep plain words and mask every other token, so a value can't
@@ -84,14 +84,9 @@ module Flare
       [kept, frames.size - kept.size]
     end
 
-    # Flattens nested params into names only: {"user" => {"email" => "a"}}
-    # -> ["user[email]"].
-    def param_names(params)
-      param_shapes(params).first
-    end
-
-    # Names plus each one's type, never its value: {"user" => {"tags" =>
-    # ["a", "b"]}} -> [["user[tags][]"], {"user[tags][]" => "array(2)"}].
+    # Flattens nested params into names and each name's type, never its
+    # value: {"user" => {"tags" => ["a", "b"]}} ->
+    # [["user[tags][]"], {"user[tags][]" => "array(2)"}].
     def param_shapes(params, prefix = nil, depth = 0, names = [], types = {})
       return [names, types] unless params.respond_to?(:each_pair)
 
@@ -114,25 +109,19 @@ module Flare
       [names, types]
     end
 
-    # Counts stop at MAX_PARAM_COUNT so a big array or hash reads "array(20+)".
+    # Sizes stop at MAX_SHOWN_SIZE so a big array or hash reads "array(20+)".
     def param_type(value)
+      return "file" if file?(value)
+
       case value
       when nil then "nil"
       when true, false then "boolean"
       when Integer then "integer"
       when Float then "float"
       when String then "string"
-      when Array then "array(#{param_count(value.size)})"
-      else
-        if file?(value)
-          "file"
-        elsif value.respond_to?(:each_pair)
-          count = 0
-          value.each_pair { break if (count += 1) > MAX_PARAM_COUNT }
-          "hash(#{param_count(count)})"
-        else
-          "other"
-        end
+      when Array then "array(#{param_size(value.size)})"
+      when Hash then "hash(#{param_size(value.size)})"
+      else "other"
       end
     end
 
@@ -140,8 +129,8 @@ module Flare
       value.respond_to?(:original_filename) || value.respond_to?(:tempfile)
     end
 
-    def param_count(count)
-      count > MAX_PARAM_COUNT ? "#{MAX_PARAM_COUNT}+" : count.to_s
+    def param_size(size)
+      size > MAX_SHOWN_SIZE ? "#{MAX_SHOWN_SIZE}+" : size.to_s
     end
 
     def build(exception:, class_name:, fingerprint:, frames:, handled:, operation:, occurred_at:,

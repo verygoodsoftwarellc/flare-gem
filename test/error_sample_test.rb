@@ -33,8 +33,8 @@ class ErrorSampleTest < Minitest::Test
     refute_includes cut, "y"
   end
 
-  def test_param_names_mask_keys_that_are_not_identifiers
-    names = Flare::ErrorSample.param_names(
+  def test_param_shapes_mask_keys_that_are_not_identifiers
+    names, = Flare::ErrorSample.param_shapes(
       "jane@example.com" => "1", "12345" => "2", "9f86d081884c7d65" => "3",
       "user" => { "has space" => "x", "ok_key" => "y" }
     )
@@ -87,8 +87,8 @@ class ErrorSampleTest < Minitest::Test
     assert_equal [0, 249], [kept.first.line, kept.last.line]
   end
 
-  def test_param_names_are_names_only
-    names = Flare::ErrorSample.param_names(
+  def test_param_shapes_names_skip_controller_and_action
+    names, = Flare::ErrorSample.param_shapes(
       "controller" => "users", "action" => "update", "id" => "5",
       "user" => { "email" => "a@b.c", "tags" => ["x"], "address" => { "zip" => "12345" } }
     )
@@ -100,22 +100,17 @@ class ErrorSampleTest < Minitest::Test
     upload = Struct.new(:original_filename, :tempfile).new("secret-report.pdf", nil)
     names, types = Flare::ErrorSample.param_shapes(
       "controller" => "users", "action" => "update",
-      "id" => "5", "page" => 2, "ratio" => 0.5, "admin" => true, "draft" => false, "note" => nil,
+      "id" => "5", "price" => "9.99", "page" => 2, "ratio" => 0.5, "admin" => true, "draft" => false, "note" => nil,
       "token" => "[FILTERED]", "avatar" => upload, "when" => Time.utc(2026, 1, 1),
       "user" => { "email" => "a@b.c", "tags" => ["x", "y"] }
     )
 
-    assert_equal %w[id page ratio admin draft note token avatar when user[email] user[tags][]], names
+    assert_equal %w[id price page ratio admin draft note token avatar when user[email] user[tags][]], names
     assert_equal({
-      "id" => "string", "page" => "integer", "ratio" => "float", "admin" => "boolean", "draft" => "boolean",
+      "id" => "string", "price" => "string", "page" => "integer", "ratio" => "float", "admin" => "boolean", "draft" => "boolean",
       "note" => "nil", "token" => "string", "avatar" => "file", "when" => "other",
       "user[email]" => "string", "user[tags][]" => "array(2)",
     }, types)
-  end
-
-  def test_param_shapes_keep_numeric_looking_strings_as_strings
-    _, types = Flare::ErrorSample.param_shapes("id" => "123", "price" => "9.99", "on" => "true")
-    assert_equal({ "id" => "string", "price" => "string", "on" => "string" }, types)
   end
 
   def test_param_shapes_cap_counts_at_twenty
