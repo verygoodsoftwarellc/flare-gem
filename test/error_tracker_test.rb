@@ -216,6 +216,42 @@ class ErrorTrackerTest < Minitest::Test
     assert_equal false, sample["handled"]
   end
 
+  def test_sample_param_types_hide_the_shape_of_filtered_params
+    enable
+    params = { "user" => { "name" => "Jane", "password" => nil, "api_key" => %w[a b c], "age" => 37 } }
+    @tracker.report(raised, handled: false, context: { operation: "X#y", params: params })
+
+    sample = JSON.parse(waiting(@tracker.sample_request.first)[:json])
+    assert_equal %w[user[name] user[password] user[api_key][] user[age]], sample["params"]
+    assert_equal({ "user[name]" => "string", "user[password]" => "string", "user[api_key][]" => "string",
+                   "user[age]" => "integer" }, sample["param_types"])
+  end
+
+  def test_sample_param_types_count_masked_cut_and_unreadable_names_as_filtered
+    enable
+    long = "k" * 99
+    params = { "api key" => [1, 2], "a" => { long => { long => [1] } }, "id" => 1 }
+    filter = Flare::ExportFilter.new([->(key, _value) { raise "boom" if key == "id" }])
+    Flare::ExportFilter.stub(:current, filter) do
+      @tracker.report(raised, handled: false, context: { operation: "X#y", params: params })
+    end
+
+    types = JSON.parse(waiting(@tracker.sample_request.first)[:json])["param_types"]
+    assert_equal "string", types["?[]"]
+    assert_equal ["string"], types.reject { |name, _| %w[?[] id].include?(name) }.values
+    assert_equal "string", types["id"]
+  end
+
+  def test_sample_params_that_contain_themselves_still_report
+    enable
+    params = { "id" => 1 }
+    params["self"] = params
+    assert @tracker.report(raised, handled: false, context: { operation: "X#y", params: params })
+
+    sample = JSON.parse(waiting(@tracker.sample_request.first)[:json])
+    assert_equal "integer", sample["param_types"]["id"]
+  end
+
   def test_caps_waiting_samples_and_requests
     enable
     25.times { |i| @tracker.report(error_at("app/models/m#{i}.rb", "go"), handled: false) }

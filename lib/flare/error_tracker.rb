@@ -11,6 +11,7 @@ require "concurrent/executor/single_thread_executor"
 require_relative "client_headers"
 require_relative "error_fingerprint"
 require_relative "error_sample"
+require_relative "export_filter"
 require_relative "metric_key"
 require_relative "metric_storage"
 require_relative "metric_span_processor"
@@ -232,6 +233,7 @@ module Flare
       meta = { fingerprint: fingerprint, occurred_at: now.utc.iso8601(3), revision: revision, hex_trace_id: trace_id }
       controller = context[:controller]
       hold_sample(fingerprint, meta) do
+        param_names, param_types = param_shapes_for(controller, context)
         ErrorSample.build(
           exception: error,
           class_name: class_name,
@@ -244,7 +246,8 @@ module Flare
           host: ClientHeaders.hostname,
           hex_trace_id: trace_id,
           route: route_for(controller, span),
-          params: param_names_for(controller, context),
+          params: param_names,
+          param_types: param_types,
           source: source&.to_s
         )
       end
@@ -385,15 +388,27 @@ module Flare
       nil
     end
 
-    def param_names_for(controller, context)
+    def param_shapes_for(controller, context)
       params = context[:params]
       if params.nil? && controller.respond_to?(:request)
         params = controller.request.parameters
       end
       params = params.to_unsafe_h if params.respond_to?(:to_unsafe_h)
-      ErrorSample.param_names(params)
+      names, types = ErrorSample.param_shapes(params)
+      # A filtered param reads as a string, so its type can't give away a size
+      # or a nil. Checked by name, so it stays within param_shapes' caps.
+      filter = ExportFilter.current
+      [names, types.to_h { |name, type| [name, param_filtered?(filter, name) ? "string" : type] }]
     rescue StandardError
-      []
+      [[], {}]
+    end
+
+    # A masked or cut name no longer shows the key a filter would match, and a
+    # filter that raises can't vouch for it, so those count as filtered.
+    def param_filtered?(filter, name)
+      name.include?(ErrorSample::MASK) || name.bytesize >= ErrorSample::MAX_NAME_BYTES || filter.param_filtered?(name)
+    rescue StandardError
+      true
     end
 
     def span_attributes(span)

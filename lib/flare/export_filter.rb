@@ -110,6 +110,11 @@ module Flare
       @parameter_filter = ActiveSupport::ParameterFilter.new(DEFAULT_FILTERS + filters)
     end
 
+    # Whether filter_parameters covers a param name like "user[password]".
+    def param_filtered?(name)
+      !param_kept?(name, "")
+    end
+
     def attributes(attrs)
       return {} if attrs.nil?
 

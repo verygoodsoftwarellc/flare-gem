@@ -10,13 +10,14 @@ require_relative "version"
 module Flare
   # One stored copy of an error occurrence, uploaded to R2 the first time a
   # process sees a fingerprint. No values leave the process: the message keeps
-  # only plain words, and params are names only.
+  # only plain words, and params are names and types only.
   module ErrorSample
     MAX_FRAMES = 200
     MAX_BYTES = 256 * 1024
     MAX_MESSAGE_BYTES = 4_096
     MAX_PARAM_NAMES = 100
     MAX_NAME_BYTES = 200
+    MAX_SHOWN_SIZE = 20
     MASK = "?"
 
     # Messages keep plain words and mask every other token, so a value can't
@@ -83,10 +84,11 @@ module Flare
       [kept, frames.size - kept.size]
     end
 
-    # Flattens nested params into names only: {"user" => {"email" => "a"}}
-    # -> ["user[email]"].
-    def param_names(params, prefix = nil, depth = 0, names = [])
-      return names unless params.respond_to?(:each_pair)
+    # Flattens nested params into names and each name's type, never its
+    # value: {"user" => {"tags" => ["a", "b"]}} ->
+    # [["user[tags][]"], {"user[tags][]" => "array(2)"}].
+    def param_shapes(params, prefix = nil, depth = 0, names = [], types = {})
+      return [names, types] unless params.respond_to?(:each_pair)
 
       params.each_pair do |key, value|
         break if names.size >= MAX_PARAM_NAMES
@@ -96,17 +98,44 @@ module Flare
         name = prefix ? "#{prefix}[#{key}]" : key
         next if prefix.nil? && %w[controller action].include?(name)
 
-        if value.respond_to?(:each_pair) && depth < 3
-          param_names(value, name, depth + 1, names)
+        if value.respond_to?(:each_pair) && !file?(value) && depth < 3
+          param_shapes(value, name, depth + 1, names, types)
         else
-          names << "#{name}#{"[]" if value.is_a?(Array)}".byteslice(0, MAX_NAME_BYTES)
+          name = "#{name}#{"[]" if value.is_a?(Array)}".byteslice(0, MAX_NAME_BYTES)
+          names << name
+          types[name] = param_type(value)
         end
       end
-      names
+      [names, types]
+    end
+
+    # Sizes stop at MAX_SHOWN_SIZE so a big array or hash reads "array(20+)".
+    def param_type(value)
+      return "file" if file?(value)
+
+      case value
+      when nil then "nil"
+      when true, false then "boolean"
+      when Integer then "integer"
+      when Float then "float"
+      when String then "string"
+      when Array then "array(#{param_size(value.size)})"
+      when Hash then "hash(#{param_size(value.size)})"
+      else "other"
+      end
+    end
+
+    def file?(value)
+      value.respond_to?(:original_filename) || value.respond_to?(:tempfile)
+    end
+
+    def param_size(size)
+      size > MAX_SHOWN_SIZE ? "#{MAX_SHOWN_SIZE}+" : size.to_s
     end
 
     def build(exception:, class_name:, fingerprint:, frames:, handled:, operation:, occurred_at:,
-              revision: nil, host: nil, hex_trace_id: nil, route: nil, params: [], source: nil)
+              revision: nil, host: nil, hex_trace_id: nil, route: nil, params: [], param_types: {},
+              source: nil)
       sample = {
         schema_version: 1,
         fingerprint: fingerprint,
@@ -116,6 +145,7 @@ module Flare
         operation: operation,
         route: route,
         params: params,
+        param_types: param_types,
         occurred_at: occurred_at.utc.iso8601(3),
         revision: revision,
         host: host,
@@ -142,7 +172,7 @@ module Flare
       return json if json.bytesize <= MAX_BYTES
 
       [50, 10].each do |max|
-        json = with_backtrace(sample.merge(params: []), frames, max)
+        json = with_backtrace(sample.merge(params: [], param_types: {}), frames, max)
         return json if json.bytesize <= MAX_BYTES
       end
       nil
