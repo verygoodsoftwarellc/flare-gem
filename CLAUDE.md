@@ -140,8 +140,8 @@ Tests use Minitest. The test helper loads core library classes directly without 
 ## Releasing
 
 1. Bump `lib/flare/version.rb` and merge to `main`.
-2. On `main`: `rake release` (or `git tag vX.Y.Z && git push origin vX.Y.Z`).
-3. The tag runs `.github/workflows/release.yml`, which builds the gem, publishes it to RubyGems via trusted publishing, and creates the GitHub Release with notes generated from merged PRs. Edit the notes on GitHub if needed.
+2. Create the release from anywhere: `gh release create vX.Y.Z --target <merge-sha> --title vX.Y.Z --generate-notes`. No checkout of `main` needed. `rake release` or pushing a `vX.Y.Z` tag also works.
+3. The new tag runs `.github/workflows/release.yml`, which builds the gem, checks the tag matches `Flare::VERSION`, publishes it to RubyGems via trusted publishing, and attaches the `.gem` to the GitHub Release (creating it with generated notes if it doesn't exist yet). Edit the notes on GitHub if needed.
 
 `CHANGELOG.md` just points to GitHub Releases — don't maintain it by hand.
 
