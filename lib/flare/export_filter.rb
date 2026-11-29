@@ -110,6 +110,10 @@ module Flare
       @parameter_filter = ActiveSupport::ParameterFilter.new(DEFAULT_FILTERS + filters)
     end
 
+    def params(params)
+      @parameter_filter.filter(params)
+    end
+
     def attributes(attrs)
       return {} if attrs.nil?
 

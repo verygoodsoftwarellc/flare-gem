@@ -216,6 +216,17 @@ class ErrorTrackerTest < Minitest::Test
     assert_equal false, sample["handled"]
   end
 
+  def test_sample_param_types_hide_the_shape_of_filtered_params
+    enable
+    params = { "user" => { "name" => "Jane", "password" => nil, "api_key" => %w[a b c], "age" => 37 } }
+    @tracker.report(raised, handled: false, context: { operation: "X#y", params: params })
+
+    sample = JSON.parse(waiting(@tracker.sample_request.first)[:json])
+    assert_equal %w[user[name] user[password] user[api_key] user[age]], sample["params"]
+    assert_equal({ "user[name]" => "string", "user[password]" => "string", "user[api_key]" => "string",
+                   "user[age]" => "integer" }, sample["param_types"])
+  end
+
   def test_caps_waiting_samples_and_requests
     enable
     25.times { |i| @tracker.report(error_at("app/models/m#{i}.rb", "go"), handled: false) }

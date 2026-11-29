@@ -11,6 +11,7 @@ require "concurrent/executor/single_thread_executor"
 require_relative "client_headers"
 require_relative "error_fingerprint"
 require_relative "error_sample"
+require_relative "export_filter"
 require_relative "metric_key"
 require_relative "metric_storage"
 require_relative "metric_span_processor"
@@ -393,6 +394,9 @@ module Flare
         params = controller.request.parameters
       end
       params = params.to_unsafe_h if params.respond_to?(:to_unsafe_h)
+      # Filtered params read "[FILTERED]", so their type can't give away a
+      # size or a nil.
+      params = ExportFilter.current.params(params) if params.is_a?(Hash)
       ErrorSample.param_shapes(params)
     rescue StandardError
       [[], {}]
