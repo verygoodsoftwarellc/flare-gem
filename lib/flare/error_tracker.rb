@@ -398,9 +398,17 @@ module Flare
       # A filtered param reads as a string, so its type can't give away a size
       # or a nil. Checked by name, so it stays within param_shapes' caps.
       filter = ExportFilter.current
-      [names, types.to_h { |name, type| [name, filter.param_filtered?(name) ? "string" : type] }]
+      [names, types.to_h { |name, type| [name, param_filtered?(filter, name) ? "string" : type] }]
     rescue StandardError
       [[], {}]
+    end
+
+    # A masked or cut name no longer shows the key a filter would match, and a
+    # filter that raises can't vouch for it, so those count as filtered.
+    def param_filtered?(filter, name)
+      name.include?(ErrorSample::MASK) || name.bytesize >= ErrorSample::MAX_NAME_BYTES || filter.param_filtered?(name)
+    rescue StandardError
+      true
     end
 
     def span_attributes(span)

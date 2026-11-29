@@ -227,6 +227,21 @@ class ErrorTrackerTest < Minitest::Test
                    "user[age]" => "integer" }, sample["param_types"])
   end
 
+  def test_sample_param_types_count_masked_cut_and_unreadable_names_as_filtered
+    enable
+    long = "k" * 99
+    params = { "api key" => [1, 2], "a" => { long => { long => [1] } }, "id" => 1 }
+    filter = Flare::ExportFilter.new([->(key, _value) { raise "boom" if key == "id" }])
+    Flare::ExportFilter.stub(:current, filter) do
+      @tracker.report(raised, handled: false, context: { operation: "X#y", params: params })
+    end
+
+    types = JSON.parse(waiting(@tracker.sample_request.first)[:json])["param_types"]
+    assert_equal "string", types["?[]"]
+    assert_equal ["string"], types.reject { |name, _| %w[?[] id].include?(name) }.values
+    assert_equal "string", types["id"]
+  end
+
   def test_sample_params_that_contain_themselves_still_report
     enable
     params = { "id" => 1 }
