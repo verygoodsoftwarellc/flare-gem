@@ -394,10 +394,11 @@ module Flare
         params = controller.request.parameters
       end
       params = params.to_unsafe_h if params.respond_to?(:to_unsafe_h)
-      # Filtered params read "[FILTERED]", so their type can't give away a
-      # size or a nil.
-      params = ExportFilter.current.params(params) if params.is_a?(Hash)
-      ErrorSample.param_shapes(params)
+      names, types = ErrorSample.param_shapes(params)
+      # A filtered param reads as a string, so its type can't give away a size
+      # or a nil. Checked by name, so it stays within param_shapes' caps.
+      filter = ExportFilter.current
+      [names, types.to_h { |name, type| [name, filter.param_filtered?(name) ? "string" : type] }]
     rescue StandardError
       [[], {}]
     end

@@ -222,9 +222,19 @@ class ErrorTrackerTest < Minitest::Test
     @tracker.report(raised, handled: false, context: { operation: "X#y", params: params })
 
     sample = JSON.parse(waiting(@tracker.sample_request.first)[:json])
-    assert_equal %w[user[name] user[password] user[api_key] user[age]], sample["params"]
-    assert_equal({ "user[name]" => "string", "user[password]" => "string", "user[api_key]" => "string",
+    assert_equal %w[user[name] user[password] user[api_key][] user[age]], sample["params"]
+    assert_equal({ "user[name]" => "string", "user[password]" => "string", "user[api_key][]" => "string",
                    "user[age]" => "integer" }, sample["param_types"])
+  end
+
+  def test_sample_params_that_contain_themselves_still_report
+    enable
+    params = { "id" => 1 }
+    params["self"] = params
+    assert @tracker.report(raised, handled: false, context: { operation: "X#y", params: params })
+
+    sample = JSON.parse(waiting(@tracker.sample_request.first)[:json])
+    assert_equal "integer", sample["param_types"]["id"]
   end
 
   def test_caps_waiting_samples_and_requests
