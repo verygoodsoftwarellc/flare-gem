@@ -20,7 +20,7 @@ module Flare
   #       { "id", "parent_id", "name", "started_at",
   #         "duration_ms", "attributes",
   #         "kind",    # "client", "server", "internal", "producer" or "consumer"
-  #         "status",  # { "code" => "ok"|"error", "description" }, left out when unset
+  #         "status",  # "ok" or "error", left out when unset
   #         "events" } # [{ "name", "timestamp", "attributes" }], left out when none
   #     ]
   #   }
@@ -36,10 +36,12 @@ module Flare
     # A span that adds events in a loop can't grow the blob past what the
     # server accepts.
     EVENTS_LIMIT = 32
-    # The error tracker already sends a scrubbed backtrace, and this is the
-    # largest part of an exception event.
-    DROPPED_EVENT_ATTRIBUTES = %w[exception.stacktrace].freeze
-    STATUS_CODES = { 0 => "ok", 2 => "error" }.freeze
+    # Only the code: instrumentation often puts the exception's message in the
+    # status description, and messages are where personal data ends up.
+    STATUS_CODES = {
+      OpenTelemetry::Trace::Status::OK    => "ok",
+      OpenTelemetry::Trace::Status::ERROR => "error"
+    }.freeze
 
     def self.build(trace_id:, spans:)
       return nil if spans.nil? || spans.empty?
@@ -114,42 +116,29 @@ module Flare
     end
 
     def span_to_h(span)
-      {
+      hash = {
         "id"          => hexify(span.span_id),
         "parent_id"   => root?(span) ? nil : hexify(span.parent_span_id),
         "name"        => @filter.name(span.name),
         "started_at"  => iso(span.start_timestamp),
         "duration_ms" => duration_ms(span),
-        "attributes"  => @filter.attributes(span.attributes)
-      }.merge({ "kind" => kind(span), "status" => status(span), "events" => events(span) }.compact)
-    end
-
-    def kind(span)
-      span.kind&.to_s if span.respond_to?(:kind)
-    end
-
-    def status(span)
-      return nil unless span.respond_to?(:status) && span.status
-
-      code = STATUS_CODES[span.status.code]
-      return nil unless code
-
-      description = span.status.description.to_s
-      description.empty? ? { "code" => code } : { "code" => code, "description" => @filter.name(description) }
+        "attributes"  => @filter.attributes(span.attributes),
+        "kind"        => span.kind&.name
+      }
+      status = STATUS_CODES[span.status&.code]
+      hash["status"] = status if status
+      hash["events"] = events(span) if span.events&.any?
+      hash
     end
 
     def events(span)
-      return nil unless span.respond_to?(:events)
-
-      events = Array(span.events).first(EVENTS_LIMIT).map do |event|
-        attributes = event.attributes&.reject { |name, _value| DROPPED_EVENT_ATTRIBUTES.include?(name.to_s) }
+      span.events.first(EVENTS_LIMIT).map do |event|
         {
           "name"       => @filter.name(event.name.to_s),
           "timestamp"  => iso(event.timestamp),
-          "attributes" => @filter.attributes(attributes)
+          "attributes" => @filter.attributes(event.attributes)
         }
       end
-      events unless events.empty?
     end
 
     def hexify(bytes)

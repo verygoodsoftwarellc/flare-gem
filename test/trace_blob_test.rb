@@ -7,7 +7,7 @@ require "open3"
 require "rbconfig"
 
 class TraceBlobTest < Minitest::Test
-  SpanData = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, keyword_init: true)
+  SpanData = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, :status, :events, keyword_init: true)
 
   def test_to_h_emits_the_expected_top_level_shape
     raw_trace = "\xaa".b * 16
@@ -177,7 +177,7 @@ class TraceBlobTest < Minitest::Test
       end
       App.initialize!
 
-      Span = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, keyword_init: true)
+      Span = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, :status, :events, keyword_init: true)
       export = lambda do
         span = Span.new(name: "GET", span_id: "a".b * 8, start_timestamp: 0, end_timestamp: 1, kind: :server,
           attributes: { "url.query" => "zipcode=1&plan=2&page=3" })
@@ -218,21 +218,15 @@ class TraceBlobTest < Minitest::Test
     refute job.key?("events"), "a span with no events leaves them out"
 
     assert_equal "client", get["kind"]
-    assert_equal({ "code" => "error", "description" => "password=[FILTERED]" }, get["status"])
+    assert_equal "error", get["status"]
     assert_equal Flare::TraceBlob::EVENTS_LIMIT, get["events"].length
 
     exception = get["events"].first
     assert_equal "exception", exception["name"]
     assert_match(/\A\d{4}-\d\d-\d\dT/, exception["timestamp"])
-    assert_equal({ "exception.type" => "RuntimeError", "exception.message" => "[FILTERED]" }, exception["attributes"])
+    assert_equal({ "exception.type" => "RuntimeError", "exception.message" => "[FILTERED]",
+                   "exception.stacktrace" => "[FILTERED]" }, exception["attributes"])
     assert_equal({ "count" => 0 }, get["events"][1]["attributes"])
-  end
-
-  def test_spans_without_kind_status_or_events_still_build
-    blob = Flare::TraceBlob.new(trace_id: "\x01" * 16, spans: [ Struct.new(:name, :span_id, :parent_span_id, :start_timestamp,
-                                                                            :end_timestamp, :attributes).new("root", "\x02" * 8, nil, 0, 1_000_000, {}) ]).to_h
-
-    assert_equal %w[id parent_id name started_at duration_ms attributes], blob["spans"].first.keys
   end
 
   def test_returns_nil_when_no_spans
