@@ -18,7 +18,10 @@ module Flare
   #     "duration_ms":    <int>,
   #     "spans": [
   #       { "id", "parent_id", "name", "started_at",
-  #         "duration_ms", "attributes" }
+  #         "duration_ms", "attributes",
+  #         "kind",    # "client", "server", "internal", "producer" or "consumer"
+  #         "status",  # { "code" => "ok"|"error", "description" }, left out when unset
+  #         "events" } # [{ "name", "timestamp", "attributes" }], left out when none
   #     ]
   #   }
   #
@@ -30,6 +33,13 @@ module Flare
   class TraceBlob
     ZERO_SPAN_ID = ("\x00".b * 8).freeze
     ROOT_NAME_LIMIT = 255
+    # A span that adds events in a loop can't grow the blob past what the
+    # server accepts.
+    EVENTS_LIMIT = 32
+    # The error tracker already sends a scrubbed backtrace, and this is the
+    # largest part of an exception event.
+    DROPPED_EVENT_ATTRIBUTES = %w[exception.stacktrace].freeze
+    STATUS_CODES = { 0 => "ok", 2 => "error" }.freeze
 
     def self.build(trace_id:, spans:)
       return nil if spans.nil? || spans.empty?
@@ -111,7 +121,35 @@ module Flare
         "started_at"  => iso(span.start_timestamp),
         "duration_ms" => duration_ms(span),
         "attributes"  => @filter.attributes(span.attributes)
-      }
+      }.merge({ "kind" => kind(span), "status" => status(span), "events" => events(span) }.compact)
+    end
+
+    def kind(span)
+      span.kind&.to_s if span.respond_to?(:kind)
+    end
+
+    def status(span)
+      return nil unless span.respond_to?(:status) && span.status
+
+      code = STATUS_CODES[span.status.code]
+      return nil unless code
+
+      description = span.status.description.to_s
+      description.empty? ? { "code" => code } : { "code" => code, "description" => @filter.name(description) }
+    end
+
+    def events(span)
+      return nil unless span.respond_to?(:events)
+
+      events = Array(span.events).first(EVENTS_LIMIT).map do |event|
+        attributes = event.attributes&.reject { |name, _value| DROPPED_EVENT_ATTRIBUTES.include?(name.to_s) }
+        {
+          "name"       => @filter.name(event.name.to_s),
+          "timestamp"  => iso(event.timestamp),
+          "attributes" => @filter.attributes(attributes)
+        }
+      end
+      events unless events.empty?
     end
 
     def hexify(bytes)

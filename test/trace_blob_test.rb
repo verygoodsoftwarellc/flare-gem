@@ -195,6 +195,46 @@ class TraceBlobTest < Minitest::Test
     assert_equal ["zipcode=[FILTERED]&plan=2&page=3", "zipcode=[FILTERED]&plan=[FILTERED]&page=3"], output.lines.map(&:chomp).last(2)
   end
 
+  def test_sends_kind_status_and_events_from_real_spans
+    exporter = OpenTelemetry::SDK::Trace::Export::InMemorySpanExporter.new
+    provider = OpenTelemetry::SDK::Trace::TracerProvider.new
+    provider.add_span_processor(OpenTelemetry::SDK::Trace::Export::SimpleSpanProcessor.new(exporter))
+    tracer = provider.tracer("test")
+
+    tracer.in_span("job", kind: :consumer) do
+      tracer.in_span("GET", kind: :client) do |span|
+        span.record_exception(RuntimeError.new("Code 404: user@example.com not found"))
+        span.status = OpenTelemetry::Trace::Status.error("password=hunter2")
+        40.times { |index| span.add_event("tick", attributes: { "count" => index }) }
+      end
+    end
+
+    spans = exporter.finished_spans
+    blob = Flare::TraceBlob.new(trace_id: spans.first.trace_id, spans: spans).to_h
+    job, get = blob["spans"].values_at(1, 0)
+
+    assert_equal "consumer", job["kind"]
+    refute job.key?("status"), "an unset status is left out"
+    refute job.key?("events"), "a span with no events leaves them out"
+
+    assert_equal "client", get["kind"]
+    assert_equal({ "code" => "error", "description" => "password=[FILTERED]" }, get["status"])
+    assert_equal Flare::TraceBlob::EVENTS_LIMIT, get["events"].length
+
+    exception = get["events"].first
+    assert_equal "exception", exception["name"]
+    assert_match(/\A\d{4}-\d\d-\d\dT/, exception["timestamp"])
+    assert_equal({ "exception.type" => "RuntimeError", "exception.message" => "[FILTERED]" }, exception["attributes"])
+    assert_equal({ "count" => 0 }, get["events"][1]["attributes"])
+  end
+
+  def test_spans_without_kind_status_or_events_still_build
+    blob = Flare::TraceBlob.new(trace_id: "\x01" * 16, spans: [ Struct.new(:name, :span_id, :parent_span_id, :start_timestamp,
+                                                                            :end_timestamp, :attributes).new("root", "\x02" * 8, nil, 0, 1_000_000, {}) ]).to_h
+
+    assert_equal %w[id parent_id name started_at duration_ms attributes], blob["spans"].first.keys
+  end
+
   def test_returns_nil_when_no_spans
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: [])
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: nil)
