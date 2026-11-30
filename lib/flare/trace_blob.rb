@@ -21,7 +21,8 @@ module Flare
   #         "duration_ms", "attributes",
   #         "kind",    # "client", "server", "internal", "producer" or "consumer"
   #         "status",  # "ok" or "error", left out when unset
-  #         "events" } # exceptions: [{ "name", "timestamp", "attributes" }], left out when none
+  #         "events" } # [{ "name" => "exception", "timestamp", "attributes" => { "exception.type" } }],
+  #                    # left out when none
   #     ]
   #   }
   #
@@ -34,8 +35,9 @@ module Flare
     ZERO_SPAN_ID = ("\x00".b * 8).freeze
     ROOT_NAME_LIMIT = 255
     # Exceptions recorded in a trace go out as events on the span that raised
-    # them, up to this many per trace. Other events are left out, since they
-    # can carry any value at any size.
+    # them, up to this many per trace, the root's first so the one that ended
+    # the trace is never crowded out. Only the class goes with each: other
+    # events and attributes can carry any value at any size.
     EXCEPTIONS_LIMIT = 32
     # Only the code: instrumentation often puts the exception's message in the
     # status description, and messages are where personal data ends up.
@@ -56,8 +58,8 @@ module Flare
     end
 
     def to_h
-      @exceptions_left = EXCEPTIONS_LIMIT
       root = find_root
+      @exceptions = exceptions_by_span(root)
       UTF8.scrub({
         "trace_id"      => hexify(@trace_id),
         "trace_rule_id" => rule_id_from_spans,
@@ -129,22 +131,27 @@ module Flare
       }
       status = STATUS_CODES[span.status&.code]
       hash["status"] = status if status
-      events = exception_events(span)
-      hash["events"] = events if events.any?
+      events = @exceptions[span]
+      hash["events"] = events if events
       hash
     end
 
-    def exception_events(span)
-      Array(span.events).each_with_object([]) do |event, kept|
-        break kept if @exceptions_left.zero?
-        next unless event.name == "exception"
+    def exceptions_by_span(root)
+      left = EXCEPTIONS_LIMIT
+      ordered = root ? [root] + @spans.reject { |span| span.equal?(root) } : @spans
+      ordered.each_with_object({}.compare_by_identity) do |span, by_span|
+        Array(span.events).each do |event|
+          break if left.zero?
+          next unless event.name == "exception"
 
-        @exceptions_left -= 1
-        kept << {
-          "name"       => event.name,
-          "timestamp"  => iso(event.timestamp),
-          "attributes" => @filter.attributes(event.attributes)
-        }
+          left -= 1
+          type = event.attributes&.[]("exception.type")
+          (by_span[span] ||= []) << {
+            "name"       => "exception",
+            "timestamp"  => iso(event.timestamp),
+            "attributes" => type ? { "exception.type" => type.to_s[0, ROOT_NAME_LIMIT] } : {}
+          }
+        end
       end
     end
 

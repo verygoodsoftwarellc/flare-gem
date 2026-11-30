@@ -224,27 +224,29 @@ class TraceBlobTest < Minitest::Test
     exception = get["events"].first
     assert_equal "exception", exception["name"]
     assert_match(/\A\d{4}-\d\d-\d\dT/, exception["timestamp"])
-    assert_equal({ "exception.type" => "RuntimeError", "exception.message" => "[FILTERED]",
-                   "exception.stacktrace" => "[FILTERED]" }, exception["attributes"])
+    assert_equal({ "exception.type" => "RuntimeError" }, exception["attributes"])
   end
 
-  def test_only_exceptions_go_out_as_events_up_to_a_limit_per_trace
+  def test_only_exceptions_go_out_as_events_up_to_a_limit_per_trace_root_first
     exporter, tracer = real_tracer
-    tracer.in_span("root") do
-      20.times do
+    tracer.in_span("root") do |root|
+      40.times do
         tracer.in_span("retry") do |span|
           span.add_event("note", attributes: { "plan" => "gold" })
-          2.times { span.record_exception(RuntimeError.new("gave up")) }
+          span.record_exception(RuntimeError.new("retrying"), attributes: { "code.context" => "x" * 100_000 })
         end
       end
+      root.record_exception(ArgumentError.new("gave up"))
     end
     blob = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans)
 
-    events = blob.to_h["spans"].flat_map { |span| span.fetch("events", []) }
+    spans = blob.to_h["spans"]
+    events = spans.flat_map { |span| span.fetch("events", []) }
 
     assert_equal Flare::TraceBlob::EXCEPTIONS_LIMIT, events.length
-    assert_equal ["exception"], events.map { |event| event["name"] }.uniq
-    assert_equal events.length, blob.to_h["spans"].sum { |span| span.fetch("events", []).length }, "a second to_h sends the same events"
+    assert_equal({ "exception.type" => "ArgumentError" }, spans.find { |span| span["name"] == "root" }["events"].first["attributes"])
+    assert_equal [{ "exception.type" => "RuntimeError" }], events.map { |event| event["attributes"] }.uniq - [{ "exception.type" => "ArgumentError" }]
+    assert_equal spans, blob.to_h["spans"], "a second to_h sends the same thing"
   end
 
   def test_returns_nil_when_no_spans
