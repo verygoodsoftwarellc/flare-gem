@@ -229,12 +229,48 @@ class TraceBlobTest < Minitest::Test
     assert_equal({ "count" => 0 }, get["events"][1]["attributes"])
   end
 
+  def test_exceptions_are_kept_when_a_span_has_more_events_than_fit
+    exporter, tracer = real_tracer
+    tracer.in_span("retry") do |span|
+      40.times { |index| span.add_event("retry", attributes: { "attempt" => index }) }
+      span.record_exception(RuntimeError.new("gave up"))
+    end
+
+    events = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans).to_h["spans"].first["events"]
+
+    assert_equal Flare::TraceBlob::EVENTS_LIMIT, events.length
+    assert_equal "exception", events.last["name"]
+    assert_equal (0..30).to_a, events.first(31).map { |event| event["attributes"]["attempt"] }
+  end
+
+  def test_events_stop_once_a_trace_has_used_its_byte_budget
+    exporter, tracer = real_tracer
+    big = "x" * 10_000
+    tracer.in_span("root") do
+      60.times { tracer.in_span("child") { |span| 32.times { span.add_event("note", attributes: { "plan" => big }) } } }
+    end
+
+    blob = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans).to_h
+    event_bytes = blob["spans"].sum { |span| span.fetch("events", []).sum { |event| JSON.generate(event).bytesize } }
+
+    assert_operator event_bytes, :<=, Flare::TraceBlob::EVENTS_BYTES_LIMIT
+    assert_operator event_bytes, :>, Flare::TraceBlob::EVENTS_BYTES_LIMIT - 20_000
+    assert(blob["spans"].any? { |span| !span.key?("events") && span["name"] == "child" })
+  end
+
   def test_returns_nil_when_no_spans
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: [])
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: nil)
   end
 
   private
+
+  def real_tracer
+    exporter = OpenTelemetry::SDK::Trace::Export::InMemorySpanExporter.new
+    provider = OpenTelemetry::SDK::Trace::TracerProvider.new
+    provider.add_span_processor(OpenTelemetry::SDK::Trace::Export::SimpleSpanProcessor.new(exporter))
+    [exporter, provider.tracer("test")]
+  end
 
   def span(name, id:, parent:, start_ns:, end_ns:, attrs: nil, kind: :internal)
     SpanData.new(name: name, span_id: id, parent_span_id: parent,

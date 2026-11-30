@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require "time"
 
 require_relative "export_filter"
@@ -33,9 +34,10 @@ module Flare
   class TraceBlob
     ZERO_SPAN_ID = ("\x00".b * 8).freeze
     ROOT_NAME_LIMIT = 255
-    # A span that adds events in a loop can't grow the blob past what the
-    # server accepts.
+    # A span that adds events in a loop, or a trace whose events carry large
+    # values, can't grow the blob past what the server accepts.
     EVENTS_LIMIT = 32
+    EVENTS_BYTES_LIMIT = 1_048_576
     # Only the code: instrumentation often puts the exception's message in the
     # status description, and messages are where personal data ends up.
     STATUS_CODES = {
@@ -52,6 +54,7 @@ module Flare
       @trace_id = trace_id
       @spans    = spans
       @filter   = ExportFilter.current
+      @event_bytes = 0
     end
 
     def to_h
@@ -127,17 +130,29 @@ module Flare
       }
       status = STATUS_CODES[span.status&.code]
       hash["status"] = status if status
-      hash["events"] = events(span) if span.events&.any?
+      events = events(span) if span.events&.any?
+      hash["events"] = events if events&.any?
       hash
     end
 
+    # Exceptions are kept first when a span has more events than fit, in the
+    # order they happened.
     def events(span)
-      span.events.first(EVENTS_LIMIT).map do |event|
-        {
+      kept = span.events.each_with_index
+        .sort_by { |event, index| [event.name == "exception" ? 0 : 1, index] }
+        .first(EVENTS_LIMIT).sort_by(&:last).map(&:first)
+
+      kept.filter_map do |event|
+        hash = UTF8.scrub({
           "name"       => @filter.name(event.name.to_s),
           "timestamp"  => iso(event.timestamp),
           "attributes" => @filter.attributes(event.attributes)
-        }
+        })
+        bytes = JSON.generate(hash).bytesize
+        next if @event_bytes + bytes > EVENTS_BYTES_LIMIT
+
+        @event_bytes += bytes
+        hash
       end
     end
 
