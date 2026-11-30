@@ -157,11 +157,12 @@ class ExportFilterTest < Minitest::Test
   def test_kept_prefixes_still_leave_out_credentials_and_contents
     filter = Flare::ExportFilter.new
     attrs = { "messaging.message.token" => "tok_123", "messaging.message.body" => "{\"email\":\"a@b.test\"}",
-              "messaging.kafka.api_key" => "k", "code.session_id" => "s1", "messaging.destination" => "default" }
+              "messaging.kafka.api_key" => "k", "code.session_id" => "s1", "messaging.message.auth" => "a",
+              "messaging.destination" => "default" }
 
     assert_equal({ "messaging.message.token" => FILTERED, "messaging.message.body" => FILTERED,
                    "messaging.kafka.api_key" => FILTERED, "code.session_id" => FILTERED,
-                   "messaging.destination" => "default" }, filter.attributes(attrs))
+                   "messaging.message.auth" => FILTERED, "messaging.destination" => "default" }, filter.attributes(attrs))
   end
 
   def test_other_attributes_are_filtered_by_name

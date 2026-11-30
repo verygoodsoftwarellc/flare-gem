@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "time"
 
 require_relative "export_filter"
@@ -22,7 +21,7 @@ module Flare
   #         "duration_ms", "attributes",
   #         "kind",    # "client", "server", "internal", "producer" or "consumer"
   #         "status",  # "ok" or "error", left out when unset
-  #         "events" } # [{ "name", "timestamp", "attributes" }], left out when none
+  #         "events" } # exceptions: [{ "name", "timestamp", "attributes" }], left out when none
   #     ]
   #   }
   #
@@ -34,10 +33,10 @@ module Flare
   class TraceBlob
     ZERO_SPAN_ID = ("\x00".b * 8).freeze
     ROOT_NAME_LIMIT = 255
-    # A span that adds events in a loop, or a trace whose events carry large
-    # values, can't grow the blob past what the server accepts.
-    EVENTS_LIMIT = 32
-    EVENTS_BYTES_LIMIT = 1_048_576
+    # Exceptions recorded in a trace go out as events on the span that raised
+    # them, up to this many per trace. Other events are left out, since they
+    # can carry any value at any size.
+    EXCEPTIONS_LIMIT = 32
     # Only the code: instrumentation often puts the exception's message in the
     # status description, and messages are where personal data ends up.
     STATUS_CODES = {
@@ -54,10 +53,10 @@ module Flare
       @trace_id = trace_id
       @spans    = spans
       @filter   = ExportFilter.current
-      @event_bytes = 0
     end
 
     def to_h
+      @exceptions_left = EXCEPTIONS_LIMIT
       root = find_root
       UTF8.scrub({
         "trace_id"      => hexify(@trace_id),
@@ -130,29 +129,22 @@ module Flare
       }
       status = STATUS_CODES[span.status&.code]
       hash["status"] = status if status
-      events = events(span) if span.events&.any?
-      hash["events"] = events if events&.any?
+      events = exception_events(span)
+      hash["events"] = events if events.any?
       hash
     end
 
-    # Exceptions are kept first when a span has more events than fit, in the
-    # order they happened.
-    def events(span)
-      kept = span.events.each_with_index
-        .sort_by { |event, index| [event.name == "exception" ? 0 : 1, index] }
-        .first(EVENTS_LIMIT).sort_by(&:last).map(&:first)
+    def exception_events(span)
+      Array(span.events).each_with_object([]) do |event, kept|
+        break kept if @exceptions_left.zero?
+        next unless event.name == "exception"
 
-      kept.filter_map do |event|
-        hash = UTF8.scrub({
-          "name"       => @filter.name(event.name.to_s),
+        @exceptions_left -= 1
+        kept << {
+          "name"       => event.name,
           "timestamp"  => iso(event.timestamp),
           "attributes" => @filter.attributes(event.attributes)
-        })
-        bytes = JSON.generate(hash).bytesize
-        next if @event_bytes + bytes > EVENTS_BYTES_LIMIT
-
-        @event_bytes += bytes
-        hash
+        }
       end
     end
 

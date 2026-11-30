@@ -153,10 +153,10 @@ module Flare
     # or contents, like messaging.message.token or messaging.message.body,
     # still don't go out.
     def kept_prefix(name, value)
-      return FILTERED if OPAQUE.include?(name.split(".").last)
+      leaf = name.split(".").last
+      return FILTERED if OPAQUE.include?(leaf)
 
-      result = @credential_filter.filter_param(name, value)
-      result.equal?(value) || result == value ? value : FILTERED
+      [name, leaf].all? { |key| @credential_filter.filter_param(key, value) == value } ? value : FILTERED
     end
 
     def text_attribute(name, value, system)

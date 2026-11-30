@@ -205,7 +205,7 @@ class TraceBlobTest < Minitest::Test
       tracer.in_span("GET", kind: :client) do |span|
         span.record_exception(RuntimeError.new("Code 404: user@example.com not found"))
         span.status = OpenTelemetry::Trace::Status.error("password=hunter2")
-        40.times { |index| span.add_event("tick", attributes: { "count" => index }) }
+        span.add_event("tick", attributes: { "count" => 1 })
       end
     end
 
@@ -219,43 +219,32 @@ class TraceBlobTest < Minitest::Test
 
     assert_equal "client", get["kind"]
     assert_equal "error", get["status"]
-    assert_equal Flare::TraceBlob::EVENTS_LIMIT, get["events"].length
+    assert_equal ["exception"], get["events"].map { |event| event["name"] }
 
     exception = get["events"].first
     assert_equal "exception", exception["name"]
     assert_match(/\A\d{4}-\d\d-\d\dT/, exception["timestamp"])
     assert_equal({ "exception.type" => "RuntimeError", "exception.message" => "[FILTERED]",
                    "exception.stacktrace" => "[FILTERED]" }, exception["attributes"])
-    assert_equal({ "count" => 0 }, get["events"][1]["attributes"])
   end
 
-  def test_exceptions_are_kept_when_a_span_has_more_events_than_fit
+  def test_only_exceptions_go_out_as_events_up_to_a_limit_per_trace
     exporter, tracer = real_tracer
-    tracer.in_span("retry") do |span|
-      40.times { |index| span.add_event("retry", attributes: { "attempt" => index }) }
-      span.record_exception(RuntimeError.new("gave up"))
-    end
-
-    events = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans).to_h["spans"].first["events"]
-
-    assert_equal Flare::TraceBlob::EVENTS_LIMIT, events.length
-    assert_equal "exception", events.last["name"]
-    assert_equal (0..30).to_a, events.first(31).map { |event| event["attributes"]["attempt"] }
-  end
-
-  def test_events_stop_once_a_trace_has_used_its_byte_budget
-    exporter, tracer = real_tracer
-    big = "x" * 10_000
     tracer.in_span("root") do
-      60.times { tracer.in_span("child") { |span| 32.times { span.add_event("note", attributes: { "plan" => big }) } } }
+      20.times do
+        tracer.in_span("retry") do |span|
+          span.add_event("note", attributes: { "plan" => "gold" })
+          2.times { span.record_exception(RuntimeError.new("gave up")) }
+        end
+      end
     end
+    blob = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans)
 
-    blob = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans).to_h
-    event_bytes = blob["spans"].sum { |span| span.fetch("events", []).sum { |event| JSON.generate(event).bytesize } }
+    events = blob.to_h["spans"].flat_map { |span| span.fetch("events", []) }
 
-    assert_operator event_bytes, :<=, Flare::TraceBlob::EVENTS_BYTES_LIMIT
-    assert_operator event_bytes, :>, Flare::TraceBlob::EVENTS_BYTES_LIMIT - 20_000
-    assert(blob["spans"].any? { |span| !span.key?("events") && span["name"] == "child" })
+    assert_equal Flare::TraceBlob::EXCEPTIONS_LIMIT, events.length
+    assert_equal ["exception"], events.map { |event| event["name"] }.uniq
+    assert_equal events.length, blob.to_h["spans"].sum { |span| span.fetch("events", []).length }, "a second to_h sends the same events"
   end
 
   def test_returns_nil_when_no_spans
