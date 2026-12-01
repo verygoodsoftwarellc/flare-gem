@@ -274,7 +274,9 @@ class TraceBlobTest < Minitest::Test
 
   def real_tracer
     exporter = OpenTelemetry::SDK::Trace::Export::InMemorySpanExporter.new
-    provider = OpenTelemetry::SDK::Trace::TracerProvider.new
+    # Fixed limits so a local OTEL_SPAN_EVENT_COUNT_LIMIT can't trim events first.
+    limits = OpenTelemetry::SDK::Trace::SpanLimits.new(event_count_limit: 128)
+    provider = OpenTelemetry::SDK::Trace::TracerProvider.new(span_limits: limits)
     provider.add_span_processor(OpenTelemetry::SDK::Trace::Export::SimpleSpanProcessor.new(exporter))
     [exporter, provider.tracer("test")]
   end
