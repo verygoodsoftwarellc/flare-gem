@@ -37,8 +37,14 @@ module Flare
 
     ACTIVE_JOB_ERROR_STATUS = /\AUnexpected ActiveJob Error (\S+)\z/
 
-    # The id of the job span whose job discard_on dropped on this thread.
-    DISCARDED_JOB_KEY = :__flare_discarded_job_span_id
+    # The id of the job span on this thread whose error discard_on or
+    # retry_on handled.
+    HANDLED_JOB_KEY = :__flare_handled_job_span_id
+
+    # The ActiveJob instrumentation's child spans for an error the job
+    # handled: discard_on dropped it, retry_on retried it, or a retry_on
+    # block took the last one.
+    HANDLED_JOB_EVENTS = [" discard", " enqueue_retry", " retry_stopped"].freeze
 
     # Where a statement names the table it writes, by its first word. Every
     # other statement is named for the table it reads FROM.
@@ -69,7 +75,7 @@ module Flare
       return unless span.end_timestamp && span.start_timestamp
 
       detect_forking
-      Thread.current[DISCARDED_JOB_KEY] = span.parent_span_id if active_job_discard?(span)
+      Thread.current[HANDLED_JOB_KEY] = span.parent_span_id if active_job_handled_error?(span)
 
       if web_request?(span) || background_job?(span)
         record_entry_point_metric(span)
@@ -187,27 +193,28 @@ module Flare
         key = web_key(span)
         [key, http_error?(span)] if key
       elsif background_job?(span)
-        [job_key(span), span_error?(span) && !discarded_job?(span)]
+        [job_key(span), span_error?(span) && !handled_job_error?(span)]
       end
     end
 
-    # discard_on rescues the job's exception, but the ActiveJob
-    # instrumentation still marks the job span failed from its discard child
-    # span, which ends first on the same thread.
-    def active_job_discard?(span)
-      span.name.to_s.end_with?(" discard") && span.attributes["messaging.system"] == "active_job"
+    # discard_on and retry_on rescue the job's exception, but the ActiveJob
+    # instrumentation still marks the job span failed from their child span,
+    # which ends first on the same thread.
+    def active_job_handled_error?(span)
+      span.name.to_s.end_with?(*HANDLED_JOB_EVENTS) && span.attributes["messaging.system"] == "active_job"
     end
 
     # A job span records its own exception only when one escaped the job, as
-    # when a discard_on block raises, so that still counts as a failure.
-    def discarded_job?(span)
-      discarded_id = Thread.current[DISCARDED_JOB_KEY]
-      return false unless discarded_id
+    # when retries run out without a block or a discard_on block raises, so
+    # that still counts as a failure.
+    def handled_job_error?(span)
+      handled_id = Thread.current[HANDLED_JOB_KEY]
+      return false unless handled_id
 
       # Finished SpanData (FilteringSpanProcessor's SLO check) has span_id;
       # a live span only has its context.
       span_id = span.respond_to?(:span_id) ? span.span_id : span.context.span_id
-      discarded_id == span_id && self.class.exception_event(span).nil?
+      handled_id == span_id && self.class.exception_event(span).nil?
     end
 
     def web_key(span)

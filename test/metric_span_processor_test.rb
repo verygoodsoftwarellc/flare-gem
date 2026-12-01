@@ -49,7 +49,7 @@ class MetricSpanProcessorTest < Minitest::Test
     assert_nil @processor.slo_failure(gone.to_span_data), "a discarded job isn't a failure"
     assert_equal "error", @processor.slo_failure(boom.to_span_data), "a later failed job still is"
   ensure
-    Thread.current[Flare::MetricSpanProcessor::DISCARDED_JOB_KEY] = nil
+    Thread.current[Flare::MetricSpanProcessor::HANDLED_JOB_KEY] = nil
   end
 
   def test_sql_metric_names_ignore_words_inside_values_and_comments

@@ -58,6 +58,35 @@ class ErrorTrackingRailsTest < Minitest::Test
       end
     end
 
+    class FlakyError < StandardError; end
+
+    # Fails once, then succeeds on its retry.
+    class FlakyJob < ActiveJob::Base
+      retry_on FlakyError, attempts: 2, wait: 0
+
+      def perform
+        raise FlakyError, "flaky" if executions == 1
+      end
+    end
+
+    # Fails every attempt; the last one's error escapes the job.
+    class ExhaustedJob < ActiveJob::Base
+      retry_on FlakyError, attempts: 2, wait: 0
+
+      def perform
+        raise FlakyError, "still flaky"
+      end
+    end
+
+    # Fails every attempt; the retry_on block handles the last one.
+    class GaveUpJob < ActiveJob::Base
+      retry_on(FlakyError, attempts: 2, wait: 0) { |_job, _error| }
+
+      def perform
+        raise FlakyError, "flaky"
+      end
+    end
+
     class App < Rails::Application
       config.eager_load = false
       config.hosts.clear
@@ -73,6 +102,15 @@ class ErrorTrackingRailsTest < Minitest::Test
       get "/handled" => "boom#handled"
       get "/missing" => "boom#missing"
     end
+
+    # Queues retries and runs them after the current job, like a real queue,
+    # instead of running them inside it.
+    QUEUED = []
+    class LaterAdapter < ActiveJob::QueueAdapters::InlineAdapter
+      def enqueue(job) = QUEUED << job.serialize
+      def enqueue_at(job, _timestamp) = enqueue(job)
+    end
+    ActiveJob::Base.queue_adapter = LaterAdapter.new
 
     tracker = Flare::ErrorTracker.new(executor: Concurrent::ImmediateExecutor.new)
     Flare::ErrorTracker.current = tracker
@@ -99,6 +137,13 @@ class ErrorTrackingRailsTest < Minitest::Test
       ActiveJob::Base.execute(RethrowJob.new.serialize)
     rescue RethrowError
     end
+    [FlakyJob, ExhaustedJob, GaveUpJob].each { |job| QUEUED << job.new.serialize }
+    while (data = QUEUED.shift)
+      begin
+        ActiveJob::Base.execute(data)
+      rescue FlakyError
+      end
+    end
 
     tracker.record(storage)
     drained = storage.drain
@@ -123,17 +168,22 @@ class ErrorTrackingRailsTest < Minitest::Test
     assert_equal [500, 500, 200, 404], result["statuses"]
     assert_equal [
       { "service" => "ArgumentError", "operation" => "BoomController#show", "count" => 2, "unhandled" => 2 },
+      { "service" => "FlakyError", "operation" => "ExhaustedJob", "count" => 1, "unhandled" => 1 },
       { "service" => "IOError", "operation" => "BoomJob", "count" => 1, "unhandled" => 1 },
       { "service" => "KeyError", "operation" => "BoomController#handled", "count" => 1, "unhandled" => 0 },
       { "service" => "RethrowError", "operation" => "RethrowJob", "count" => 1, "unhandled" => 1 }
-    ], result["rows"], "a job discard_on drops is not an error, but one whose discard block raises is"
+    ], result["rows"], "a job discard_on drops or that retry_on retries or gives up on is not an error, " \
+                       "but one whose error escapes the job is"
     if result["job_spans"]
       assert_equal [
         { "target" => "BoomJob", "count" => 1, "failed" => 1 },
+        { "target" => "ExhaustedJob", "count" => 2, "failed" => 1 },
+        { "target" => "FlakyJob", "count" => 2, "failed" => 0 },
+        { "target" => "GaveUpJob", "count" => 2, "failed" => 0 },
         { "target" => "GoneJob", "count" => 1, "failed" => 0 },
         { "target" => "RethrowJob", "count" => 1, "failed" => 1 }
       ], result["jobs"]
     end
-    assert_equal 4, result["waiting"]
+    assert_equal 5, result["waiting"], "one sample per distinct error"
   end
 end
