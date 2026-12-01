@@ -128,7 +128,7 @@ module Flare
         "started_at"  => iso(span.start_timestamp),
         "duration_ms" => duration_ms(span),
         "attributes"  => @filter.attributes(span.attributes),
-        "kind"        => span.kind&.name
+        "kind"        => span.kind&.to_s
       }
       status = STATUS_CODES[span.status&.code]
       hash["status"] = status if status
