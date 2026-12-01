@@ -9,7 +9,7 @@ class TraceExporterTest < Minitest::Test
   FAILURE = OpenTelemetry::SDK::Trace::Export::FAILURE
 
   SpanData = Struct.new(:name, :trace_id, :span_id, :parent_span_id,
-                        :start_timestamp, :end_timestamp, :attributes, keyword_init: true)
+                        :start_timestamp, :end_timestamp, :attributes, :kind, :status, :events, keyword_init: true)
 
   def setup
     @pool      = Flare::UploadUrlPool.new

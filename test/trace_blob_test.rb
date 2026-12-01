@@ -7,7 +7,7 @@ require "open3"
 require "rbconfig"
 
 class TraceBlobTest < Minitest::Test
-  SpanData = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, keyword_init: true)
+  SpanData = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, :status, :events, keyword_init: true)
 
   def test_to_h_emits_the_expected_top_level_shape
     raw_trace = "\xaa".b * 16
@@ -177,7 +177,7 @@ class TraceBlobTest < Minitest::Test
       end
       App.initialize!
 
-      Span = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, keyword_init: true)
+      Span = Struct.new(:name, :span_id, :parent_span_id, :start_timestamp, :end_timestamp, :attributes, :kind, :status, :events, keyword_init: true)
       export = lambda do
         span = Span.new(name: "GET", span_id: "a".b * 8, start_timestamp: 0, end_timestamp: 1, kind: :server,
           attributes: { "url.query" => "zipcode=1&plan=2&page=3" })
@@ -195,12 +195,97 @@ class TraceBlobTest < Minitest::Test
     assert_equal ["zipcode=[FILTERED]&plan=2&page=3", "zipcode=[FILTERED]&plan=[FILTERED]&page=3"], output.lines.map(&:chomp).last(2)
   end
 
+  def test_sends_kind_status_and_events_from_real_spans
+    exporter = OpenTelemetry::SDK::Trace::Export::InMemorySpanExporter.new
+    provider = OpenTelemetry::SDK::Trace::TracerProvider.new
+    provider.add_span_processor(OpenTelemetry::SDK::Trace::Export::SimpleSpanProcessor.new(exporter))
+    tracer = provider.tracer("test")
+
+    tracer.in_span("job", kind: :consumer) do
+      tracer.in_span("GET", kind: :client) do |span|
+        span.record_exception(RuntimeError.new("Code 404: user@example.com not found"))
+        span.status = OpenTelemetry::Trace::Status.error("password=hunter2")
+        span.add_event("tick", attributes: { "count" => 1 })
+      end
+    end
+
+    spans = exporter.finished_spans
+    blob = Flare::TraceBlob.new(trace_id: spans.first.trace_id, spans: spans).to_h
+    job, get = blob["spans"].values_at(1, 0)
+
+    assert_equal "consumer", job["kind"]
+    refute job.key?("status"), "an unset status is left out"
+    refute job.key?("events"), "a span with no events leaves them out"
+
+    assert_equal "client", get["kind"]
+    assert_equal "error", get["status"]
+    assert_equal ["exception"], get["events"].map { |event| event["name"] }
+
+    exception = get["events"].first
+    assert_equal "exception", exception["name"]
+    assert_match(/\A\d{4}-\d\d-\d\dT/, exception["timestamp"])
+    assert_equal({ "exception.type" => "RuntimeError" }, exception["attributes"])
+  end
+
+  def test_only_exceptions_go_out_as_events_up_to_a_limit_per_trace_root_first
+    exporter, tracer = real_tracer
+    tracer.in_span("root") do |root|
+      40.times do
+        tracer.in_span("retry") do |span|
+          span.add_event("note", attributes: { "plan" => "gold" })
+          span.record_exception(RuntimeError.new("retrying"), attributes: { "code.context" => "x" * 100_000 })
+        end
+      end
+      root.record_exception(ArgumentError.new("gave up"))
+    end
+    blob = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans)
+
+    spans = blob.to_h["spans"]
+    events = spans.flat_map { |span| span.fetch("events", []) }
+
+    assert_equal Flare::TraceBlob::EXCEPTIONS_LIMIT, events.length
+    assert_equal({ "exception.type" => "ArgumentError" }, spans.find { |span| span["name"] == "root" }["events"].first["attributes"])
+    assert_equal [{ "exception.type" => "RuntimeError" }], events.map { |event| event["attributes"] }.uniq - [{ "exception.type" => "ArgumentError" }]
+    assert_equal spans, blob.to_h["spans"], "a second to_h sends the same thing"
+  end
+
+  def test_the_exception_that_ended_the_root_goes_out_past_the_limit
+    exporter, tracer = real_tracer
+    tracer.in_span("root") do |root|
+      40.times { root.record_exception(RuntimeError.new("handled")) }
+      tracer.in_span("child") { |span| span.record_exception(KeyError.new("child")) }
+      root.record_exception(ArgumentError.new("gave up"))
+    end
+
+    events = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans).to_h["spans"]
+      .find { |span| span["name"] == "root" }["events"]
+
+    assert_equal Flare::TraceBlob::EXCEPTIONS_LIMIT, events.length
+    assert_equal({ "exception.type" => "ArgumentError" }, events.last["attributes"])
+    assert_equal events.map { |event| event["timestamp"] }.sort, events.map { |event| event["timestamp"] }
+  end
+
+  def test_a_kind_that_isnt_a_symbol_is_left_out
+    root = span("job", id: "\x01" * 8, parent: nil, start_ns: 0, end_ns: 1_000_000, kind: "client")
+
+    refute_includes Flare::TraceBlob.new(trace_id: "t", spans: [root]).to_h["spans"].first, "kind"
+  end
+
   def test_returns_nil_when_no_spans
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: [])
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: nil)
   end
 
   private
+
+  def real_tracer
+    exporter = OpenTelemetry::SDK::Trace::Export::InMemorySpanExporter.new
+    # Fixed limits so a local OTEL_SPAN_EVENT_COUNT_LIMIT can't trim events first.
+    limits = OpenTelemetry::SDK::Trace::SpanLimits.new(event_count_limit: 128)
+    provider = OpenTelemetry::SDK::Trace::TracerProvider.new(span_limits: limits)
+    provider.add_span_processor(OpenTelemetry::SDK::Trace::Export::SimpleSpanProcessor.new(exporter))
+    [exporter, provider.tracer("test")]
+  end
 
   def span(name, id:, parent:, start_ns:, end_ns:, attrs: nil, kind: :internal)
     SpanData.new(name: name, span_id: id, parent_span_id: parent,

@@ -18,7 +18,11 @@ module Flare
   #     "duration_ms":    <int>,
   #     "spans": [
   #       { "id", "parent_id", "name", "started_at",
-  #         "duration_ms", "attributes" }
+  #         "duration_ms", "attributes",
+  #         "kind",    # "client", "server", "internal", "producer" or "consumer"
+  #         "status",  # "ok" or "error", left out when unset
+  #         "events" } # [{ "name" => "exception", "timestamp", "attributes" => { "exception.type" } }],
+  #                    # left out when none
   #     ]
   #   }
   #
@@ -30,6 +34,18 @@ module Flare
   class TraceBlob
     ZERO_SPAN_ID = ("\x00".b * 8).freeze
     ROOT_NAME_LIMIT = 255
+    # Exceptions recorded in a trace go out as events on the span that raised
+    # them, up to this many per trace. The root's go first, and its last one
+    # always goes, so the exception that ended the trace is never crowded
+    # out. Only the class goes with each: other events and attributes can
+    # carry any value at any size.
+    EXCEPTIONS_LIMIT = 32
+    # Only the code: instrumentation often puts the exception's message in the
+    # status description, and messages are where personal data ends up.
+    STATUS_CODES = {
+      OpenTelemetry::Trace::Status::OK    => "ok",
+      OpenTelemetry::Trace::Status::ERROR => "error"
+    }.freeze
 
     def self.build(trace_id:, spans:)
       return nil if spans.nil? || spans.empty?
@@ -44,6 +60,7 @@ module Flare
 
     def to_h
       root = find_root
+      @exceptions = exceptions_by_span(root)
       UTF8.scrub({
         "trace_id"      => hexify(@trace_id),
         "trace_rule_id" => rule_id_from_spans,
@@ -104,13 +121,54 @@ module Flare
     end
 
     def span_to_h(span)
-      {
+      hash = {
         "id"          => hexify(span.span_id),
         "parent_id"   => root?(span) ? nil : hexify(span.parent_span_id),
         "name"        => @filter.name(span.name),
         "started_at"  => iso(span.start_timestamp),
         "duration_ms" => duration_ms(span),
         "attributes"  => @filter.attributes(span.attributes)
+      }
+      # The SDK's kinds are symbols; anything else is left out rather than guessed at.
+      hash["kind"] = span.kind.name if span.kind.is_a?(Symbol)
+      status = STATUS_CODES[span.status&.code]
+      hash["status"] = status if status
+      events = @exceptions[span]
+      hash["events"] = events if events
+      hash
+    end
+
+    def exceptions_by_span(root)
+      by_span = {}.compare_by_identity
+      root_events = root ? exception_events(root) : []
+      kept = root_events.first(EXCEPTIONS_LIMIT - 1)
+      kept << root_events.last if root_events.length >= EXCEPTIONS_LIMIT
+      by_span[root] = kept.map { |event| exception_to_h(event) } if kept.any?
+
+      left = EXCEPTIONS_LIMIT - kept.length
+      @spans.each do |span|
+        break if left.zero?
+        next if span.equal?(root)
+
+        events = exception_events(span).first(left)
+        next if events.empty?
+
+        left -= events.length
+        by_span[span] = events.map { |event| exception_to_h(event) }
+      end
+      by_span
+    end
+
+    def exception_events(span)
+      Array(span.events).select { |event| event.name == "exception" }
+    end
+
+    def exception_to_h(event)
+      type = event.attributes&.[]("exception.type")
+      {
+        "name"       => "exception",
+        "timestamp"  => iso(event.timestamp),
+        "attributes" => type ? { "exception.type" => type.to_s[0, ROOT_NAME_LIMIT] } : {}
       }
     end
 

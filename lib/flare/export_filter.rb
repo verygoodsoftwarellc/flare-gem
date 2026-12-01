@@ -108,6 +108,7 @@ module Flare
 
     def initialize(filters = [])
       @parameter_filter = ActiveSupport::ParameterFilter.new(DEFAULT_FILTERS + filters)
+      @credential_filter = ActiveSupport::ParameterFilter.new(DEFAULT_FILTERS)
     end
 
     # Whether filter_parameters covers a param name like "user[password]".
@@ -133,7 +134,8 @@ module Flare
     private
 
     def attribute(name, value, system)
-      return value if KEPT.include?(name) || KEPT_PREFIX.match?(name)
+      return value if KEPT.include?(name)
+      return kept_prefix(name, value) if KEPT_PREFIX.match?(name)
       return FILTERED if OPAQUE.include?(name) || OPAQUE_PREFIX.match?(name)
 
       case value
@@ -144,6 +146,17 @@ module Flare
     rescue StandardError
       # A value that can't be processed doesn't go out.
       FILTERED
+    end
+
+    # The trace view and rules read these whatever the app filters, since its
+    # list can hold words like "code" or "system". Names that hold credentials
+    # or contents, like messaging.message.token or messaging.message.body,
+    # still don't go out.
+    def kept_prefix(name, value)
+      leaf = name.split(".").last
+      return FILTERED if OPAQUE.include?(leaf)
+
+      [name, leaf].all? { |key| @credential_filter.filter_param(key, value) == value } ? value : FILTERED
     end
 
     def text_attribute(name, value, system)
