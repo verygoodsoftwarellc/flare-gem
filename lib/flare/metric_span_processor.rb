@@ -69,7 +69,7 @@ module Flare
       return unless span.end_timestamp && span.start_timestamp
 
       detect_forking
-      remember_discarded_job(span) if active_job_discard?(span)
+      Thread.current[DISCARDED_JOB_KEY] = span.parent_span_id if active_job_discard?(span)
 
       if web_request?(span) || background_job?(span)
         record_entry_point_metric(span)
@@ -198,17 +198,13 @@ module Flare
       span.name.to_s.end_with?(" discard") && span.attributes["messaging.system"] == "active_job"
     end
 
-    def remember_discarded_job(span)
-      Thread.current[DISCARDED_JOB_KEY] = span.parent_span_id
-    end
-
     # A job span records its own exception only when one escaped the job, as
     # when a discard_on block raises, so that still counts as a failure.
     def discarded_job?(span)
-      span_id = Thread.current[DISCARDED_JOB_KEY]
-      return false unless span_id && span.context.span_id == span_id
+      discarded_id = Thread.current[DISCARDED_JOB_KEY]
+      return false unless discarded_id
 
-      span.events.to_a.none? { |event| event.name == "exception" }
+      discarded_id == span.context.span_id && self.class.exception_event(span).nil?
     end
 
     def web_key(span)
@@ -386,9 +382,13 @@ module Flare
     # A job's retried exception is recorded on its enqueue_retry child span,
     # so the process span only names it in the status description.
     def self.exception_type(span)
-      event = span.events&.reverse_each&.find { |e| e.name == "exception" }
-      event&.attributes&.[]("exception.type") ||
+      exception_event(span)&.attributes&.[]("exception.type") ||
         span.status&.description.to_s[ACTIVE_JOB_ERROR_STATUS, 1]
+    end
+
+    # The last exception the span recorded itself.
+    def self.exception_event(span)
+      span.events&.reverse_each&.find { |e| e.name == "exception" }
     end
 
     # Subclasses of an ignored class match when the class is loaded.
