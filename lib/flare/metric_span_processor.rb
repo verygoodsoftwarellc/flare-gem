@@ -37,6 +37,9 @@ module Flare
 
     ACTIVE_JOB_ERROR_STATUS = /\AUnexpected ActiveJob Error (\S+)\z/
 
+    # The id of the job span whose job discard_on dropped on this thread.
+    DISCARDED_JOB_KEY = :__flare_discarded_job_span_id
+
     # Where a statement names the table it writes, by its first word. Every
     # other statement is named for the table it reads FROM.
     INTO_TABLE = /\bINTO\s+[`"]?(\w+)[`"]?/i
@@ -66,6 +69,7 @@ module Flare
       return unless span.end_timestamp && span.start_timestamp
 
       detect_forking
+      remember_discarded_job(span) if active_job_discard?(span)
 
       if web_request?(span) || background_job?(span)
         record_entry_point_metric(span)
@@ -183,8 +187,28 @@ module Flare
         key = web_key(span)
         [key, http_error?(span)] if key
       elsif background_job?(span)
-        [job_key(span), span_error?(span)]
+        [job_key(span), span_error?(span) && !discarded_job?(span)]
       end
+    end
+
+    # discard_on rescues the job's exception, but the ActiveJob
+    # instrumentation still marks the job span failed from its discard child
+    # span, which ends first on the same thread.
+    def active_job_discard?(span)
+      span.name.to_s.end_with?(" discard") && span.attributes["messaging.system"] == "active_job"
+    end
+
+    def remember_discarded_job(span)
+      Thread.current[DISCARDED_JOB_KEY] = span.parent_span_id
+    end
+
+    # A job span records its own exception only when one escaped the job, as
+    # when a discard_on block raises, so that still counts as a failure.
+    def discarded_job?(span)
+      span_id = Thread.current[DISCARDED_JOB_KEY]
+      return false unless span_id && span.context.span_id == span_id
+
+      span.events.to_a.none? { |event| event.name == "exception" }
     end
 
     def web_key(span)

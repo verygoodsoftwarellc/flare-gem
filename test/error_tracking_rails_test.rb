@@ -38,6 +38,26 @@ class ErrorTrackingRailsTest < Minitest::Test
       end
     end
 
+    class GoneError < StandardError; end
+
+    class GoneJob < ActiveJob::Base
+      discard_on GoneError
+
+      def perform
+        raise GoneError, "gone"
+      end
+    end
+
+    class RethrowError < StandardError; end
+
+    class RethrowJob < ActiveJob::Base
+      discard_on(GoneError) { raise RethrowError, "rethrown" }
+
+      def perform
+        raise GoneError, "gone"
+      end
+    end
+
     class App < Rails::Application
       config.eager_load = false
       config.hosts.clear
@@ -74,12 +94,21 @@ class ErrorTrackingRailsTest < Minitest::Test
       ActiveJob::Base.execute(BoomJob.new.serialize)
     rescue IOError
     end
+    ActiveJob::Base.execute(GoneJob.new.serialize)
+    begin
+      ActiveJob::Base.execute(RethrowJob.new.serialize)
+    rescue RethrowError
+    end
 
     tracker.record(storage)
-    rows = storage.drain.select { |k, _| k.namespace == "error" }.map do |k, v|
+    drained = storage.drain
+    rows = drained.select { |k, _| k.namespace == "error" }.map do |k, v|
       { service: k.service, operation: k.operation, count: v[:count], unhandled: v[:error_count] }
     end
-    puts JSON.generate(off: off, statuses: statuses, rows: rows.sort_by { |r| r[:service] }, waiting: tracker.waiting_count)
+    jobs = drained.select { |k, _| k.namespace == "job" }.map do |k, v|
+      { target: k.target, count: v[:count], failed: v[:error_count] }
+    end
+    puts JSON.generate(off: off, statuses: statuses, rows: rows.sort_by { |r| r[:service] }, jobs: jobs.sort_by { |j| j[:target] }, waiting: tracker.waiting_count)
   RUBY
 
   def test_rails_errors_count_once_each
@@ -92,8 +121,14 @@ class ErrorTrackingRailsTest < Minitest::Test
     assert_equal [
       { "service" => "ArgumentError", "operation" => "BoomController#show", "count" => 2, "unhandled" => 2 },
       { "service" => "IOError", "operation" => "BoomJob", "count" => 1, "unhandled" => 1 },
-      { "service" => "KeyError", "operation" => "BoomController#handled", "count" => 1, "unhandled" => 0 }
-    ], result["rows"]
-    assert_equal 3, result["waiting"]
+      { "service" => "KeyError", "operation" => "BoomController#handled", "count" => 1, "unhandled" => 0 },
+      { "service" => "RethrowError", "operation" => "RethrowJob", "count" => 1, "unhandled" => 1 }
+    ], result["rows"], "a job discard_on drops is not an error, but one whose discard block raises is"
+    assert_equal [
+      { "target" => "BoomJob", "count" => 1, "failed" => 1 },
+      { "target" => "GoneJob", "count" => 1, "failed" => 0 },
+      { "target" => "RethrowJob", "count" => 1, "failed" => 1 }
+    ], result["jobs"]
+    assert_equal 4, result["waiting"]
   end
 end
