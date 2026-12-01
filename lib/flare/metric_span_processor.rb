@@ -204,7 +204,10 @@ module Flare
       discarded_id = Thread.current[DISCARDED_JOB_KEY]
       return false unless discarded_id
 
-      discarded_id == span.context.span_id && self.class.exception_event(span).nil?
+      # Finished SpanData (FilteringSpanProcessor's SLO check) has span_id;
+      # a live span only has its context.
+      span_id = span.respond_to?(:span_id) ? span.span_id : span.context.span_id
+      discarded_id == span_id && self.class.exception_event(span).nil?
     end
 
     def web_key(span)

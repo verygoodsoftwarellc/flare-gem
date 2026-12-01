@@ -108,7 +108,10 @@ class ErrorTrackingRailsTest < Minitest::Test
     jobs = drained.select { |k, _| k.namespace == "job" }.map do |k, v|
       { target: k.target, count: v[:count], failed: v[:error_count] }
     end
-    puts JSON.generate(off: off, statuses: statuses, rows: rows.sort_by { |r| r[:service] }, jobs: jobs.sort_by { |j| j[:target] }, waiting: tracker.waiting_count)
+    # The ActiveJob instrumentation needs Rails 7.1+; without it there are no job spans.
+    job_spans = OpenTelemetry::Instrumentation::ActiveJob::Instrumentation.instance.installed?
+    puts JSON.generate(off: off, statuses: statuses, rows: rows.sort_by { |r| r[:service] }, jobs: jobs.sort_by { |j| j[:target] },
+                       job_spans: job_spans, waiting: tracker.waiting_count)
   RUBY
 
   def test_rails_errors_count_once_each
@@ -124,11 +127,13 @@ class ErrorTrackingRailsTest < Minitest::Test
       { "service" => "KeyError", "operation" => "BoomController#handled", "count" => 1, "unhandled" => 0 },
       { "service" => "RethrowError", "operation" => "RethrowJob", "count" => 1, "unhandled" => 1 }
     ], result["rows"], "a job discard_on drops is not an error, but one whose discard block raises is"
-    assert_equal [
-      { "target" => "BoomJob", "count" => 1, "failed" => 1 },
-      { "target" => "GoneJob", "count" => 1, "failed" => 0 },
-      { "target" => "RethrowJob", "count" => 1, "failed" => 1 }
-    ], result["jobs"]
+    if result["job_spans"]
+      assert_equal [
+        { "target" => "BoomJob", "count" => 1, "failed" => 1 },
+        { "target" => "GoneJob", "count" => 1, "failed" => 0 },
+        { "target" => "RethrowJob", "count" => 1, "failed" => 1 }
+      ], result["jobs"]
+    end
     assert_equal 4, result["waiting"]
   end
 end

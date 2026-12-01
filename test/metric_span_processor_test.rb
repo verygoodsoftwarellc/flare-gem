@@ -26,6 +26,32 @@ class MetricSpanProcessorTest < Minitest::Test
     @processor = Flare::MetricSpanProcessor.new(storage: @storage, http_metrics_config: @http_config, ignore_errors: Flare::Configuration::DEFAULT_IGNORE_ERRORS)
   end
 
+  def test_slo_failure_reads_finished_span_data_after_a_discard
+    tracer = OpenTelemetry::SDK::Trace::TracerProvider.new.tracer("test")
+    job_span = lambda do |name|
+      tracer.start_root_span("#{name} process", kind: :consumer,
+                             attributes: { "messaging.system" => "active_job", "code.namespace" => name })
+    end
+
+    gone = job_span.("GoneJob")
+    discard = tracer.start_span("GoneJob discard", with_parent: OpenTelemetry::Trace.context_with_span(gone),
+                                attributes: { "messaging.system" => "active_job" })
+    discard.finish
+    @processor.on_finish(discard)
+    gone.status = OpenTelemetry::Trace::Status.error("Unexpected ActiveJob Error GoneError")
+    gone.finish
+
+    boom = job_span.("BoomJob")
+    boom.record_exception(IOError.new("disk"))
+    boom.status = OpenTelemetry::Trace::Status.error("disk")
+    boom.finish
+
+    assert_nil @processor.slo_failure(gone.to_span_data), "a discarded job isn't a failure"
+    assert_equal "error", @processor.slo_failure(boom.to_span_data), "a later failed job still is"
+  ensure
+    Thread.current[Flare::MetricSpanProcessor::DISCARDED_JOB_KEY] = nil
+  end
+
   def test_sql_metric_names_ignore_words_inside_values_and_comments
     {
       "SELECT 'x from hunter2' AS a FROM posts" => ["posts", "SELECT"],
