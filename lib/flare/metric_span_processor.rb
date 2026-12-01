@@ -37,6 +37,15 @@ module Flare
 
     ACTIVE_JOB_ERROR_STATUS = /\AUnexpected ActiveJob Error (\S+)\z/
 
+    # The id of the job span on this thread whose error discard_on or
+    # retry_on handled.
+    HANDLED_JOB_KEY = :__flare_handled_job_span_id
+
+    # The ActiveJob instrumentation's child spans for an error the job
+    # handled: discard_on dropped it, retry_on retried it, or a retry_on
+    # block took the last one.
+    HANDLED_JOB_EVENTS = [" discard", " enqueue_retry", " retry_stopped"].freeze
+
     # Where a statement names the table it writes, by its first word. Every
     # other statement is named for the table it reads FROM.
     INTO_TABLE = /\bINTO\s+[`"]?(\w+)[`"]?/i
@@ -66,6 +75,7 @@ module Flare
       return unless span.end_timestamp && span.start_timestamp
 
       detect_forking
+      self.class.note_handled_job(span)
 
       if web_request?(span) || background_job?(span)
         record_entry_point_metric(span)
@@ -183,8 +193,21 @@ module Flare
         key = web_key(span)
         [key, http_error?(span)] if key
       elsif background_job?(span)
-        [job_key(span), span_error?(span)]
+        [job_key(span), span_error?(span) && !handled_job_error?(span)]
       end
+    end
+
+    # A job span records its own exception only when one escaped the job, as
+    # when retries run out without a block or a discard_on block raises, so
+    # that still counts as a failure.
+    def handled_job_error?(span)
+      handled_id = Thread.current[HANDLED_JOB_KEY]
+      return false unless handled_id
+
+      # Finished SpanData (FilteringSpanProcessor's SLO check) has span_id;
+      # a live span only has its context.
+      span_id = span.respond_to?(:span_id) ? span.span_id : span.context.span_id
+      handled_id == span_id && self.class.exception_event(span).nil?
     end
 
     def web_key(span)
@@ -362,9 +385,23 @@ module Flare
     # A job's retried exception is recorded on its enqueue_retry child span,
     # so the process span only names it in the status description.
     def self.exception_type(span)
-      event = span.events&.reverse_each&.find { |e| e.name == "exception" }
-      event&.attributes&.[]("exception.type") ||
+      exception_event(span)&.attributes&.[]("exception.type") ||
         span.status&.description.to_s[ACTIVE_JOB_ERROR_STATUS, 1]
+    end
+
+    # discard_on and retry_on rescue the job's exception, but the ActiveJob
+    # instrumentation still marks the job span failed from their child span,
+    # which ends first on the same thread. The trace processor's SLO check
+    # calls this too, since metrics can be off while tracing is on.
+    def self.note_handled_job(span)
+      return unless span.name.to_s.end_with?(*HANDLED_JOB_EVENTS) && span.attributes["messaging.system"] == "active_job"
+
+      Thread.current[HANDLED_JOB_KEY] = span.parent_span_id
+    end
+
+    # The last exception the span recorded itself.
+    def self.exception_event(span)
+      span.events&.reverse_each&.find { |e| e.name == "exception" }
     end
 
     # Subclasses of an ignored class match when the class is loaded.

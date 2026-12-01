@@ -5,6 +5,7 @@ require "logger"
 require "opentelemetry/sdk"
 
 require_relative "deadline"
+require_relative "metric_span_processor"
 
 module Flare
   # BSP-shaped span processor whose filter is `sampled OR marked` instead
@@ -114,6 +115,7 @@ module Flare
 
       return unless sampled || marked
 
+      MetricSpanProcessor.note_handled_job(span) if @slo_check
       span_data = span.respond_to?(:to_span_data) ? span.to_span_data : span
       complete = owner_finished || sampled_completion_span?(span_data)
 
