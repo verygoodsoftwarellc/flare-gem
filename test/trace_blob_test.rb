@@ -265,10 +265,10 @@ class TraceBlobTest < Minitest::Test
     assert_equal events.map { |event| event["timestamp"] }.sort, events.map { |event| event["timestamp"] }
   end
 
-  def test_a_kind_given_as_a_string_still_goes_out
+  def test_a_kind_that_isnt_a_symbol_is_left_out
     root = span("job", id: "\x01" * 8, parent: nil, start_ns: 0, end_ns: 1_000_000, kind: "client")
 
-    assert_equal "client", Flare::TraceBlob.new(trace_id: "t", spans: [root]).to_h["spans"].first["kind"]
+    refute_includes Flare::TraceBlob.new(trace_id: "t", spans: [root]).to_h["spans"].first, "kind"
   end
 
   def test_returns_nil_when_no_spans

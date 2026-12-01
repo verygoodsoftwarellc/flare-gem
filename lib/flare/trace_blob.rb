@@ -127,9 +127,10 @@ module Flare
         "name"        => @filter.name(span.name),
         "started_at"  => iso(span.start_timestamp),
         "duration_ms" => duration_ms(span),
-        "attributes"  => @filter.attributes(span.attributes),
-        "kind"        => span.kind&.to_s
+        "attributes"  => @filter.attributes(span.attributes)
       }
+      # The SDK's kinds are symbols; anything else is left out rather than guessed at.
+      hash["kind"] = span.kind.name if span.kind.is_a?(Symbol)
       status = STATUS_CODES[span.status&.code]
       hash["status"] = status if status
       events = @exceptions[span]
