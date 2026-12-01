@@ -805,6 +805,7 @@ end
 
     def context = @ctx
     def to_span_data = @data
+    def name = "span"
     # Like an SDK Span, readable in on_start before it becomes SpanData.
     def parent_span_id = @data.parent_span_id
     def attributes = @data.attributes

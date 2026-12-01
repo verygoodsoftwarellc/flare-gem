@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "flare/marker"
+require "flare/filtering_span_processor"
 require "flare/metric_storage"
 require "flare/metric_span_processor"
 require "flare/slo_manager"
@@ -49,6 +51,29 @@ class MetricSpanProcessorTest < Minitest::Test
     assert_nil @processor.slo_failure(gone.to_span_data), "a discarded job isn't a failure"
     assert_equal "error", @processor.slo_failure(boom.to_span_data), "a later failed job still is"
   ensure
+    Thread.current[Flare::MetricSpanProcessor::HANDLED_JOB_KEY] = nil
+  end
+
+  # With metrics off only the trace processor sees spans, and its SLO check
+  # must still know a retried attempt wasn't a failure.
+  def test_trace_processor_notes_a_retry_for_its_slo_check
+    tracer = OpenTelemetry::SDK::Trace::TracerProvider.new.tracer("test")
+    slo_check = Flare::MetricSpanProcessor.new(storage: nil)
+    traces = Flare::FilteringSpanProcessor.new(exporter: OpenTelemetry::SDK::Trace::Export::InMemorySpanExporter.new, marker: Flare::Marker.new,
+                                               slo_check: slo_check, logger: Logger.new(IO::NULL))
+
+    job = tracer.start_root_span("FlakyJob process", kind: :consumer,
+                                 attributes: { "messaging.system" => "active_job", "code.namespace" => "FlakyJob" })
+    retry_span = tracer.start_span("default enqueue_retry", with_parent: OpenTelemetry::Trace.context_with_span(job),
+                                   attributes: { "messaging.system" => "active_job" })
+    retry_span.finish
+    traces.on_finish(retry_span)
+    job.status = OpenTelemetry::Trace::Status.error("Unexpected ActiveJob Error FlakyError")
+    job.finish
+
+    assert_nil slo_check.slo_failure(job.to_span_data)
+  ensure
+    traces&.shutdown(timeout: 1)
     Thread.current[Flare::MetricSpanProcessor::HANDLED_JOB_KEY] = nil
   end
 

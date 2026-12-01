@@ -75,7 +75,7 @@ module Flare
       return unless span.end_timestamp && span.start_timestamp
 
       detect_forking
-      Thread.current[HANDLED_JOB_KEY] = span.parent_span_id if active_job_handled_error?(span)
+      self.class.note_handled_job(span)
 
       if web_request?(span) || background_job?(span)
         record_entry_point_metric(span)
@@ -195,13 +195,6 @@ module Flare
       elsif background_job?(span)
         [job_key(span), span_error?(span) && !handled_job_error?(span)]
       end
-    end
-
-    # discard_on and retry_on rescue the job's exception, but the ActiveJob
-    # instrumentation still marks the job span failed from their child span,
-    # which ends first on the same thread.
-    def active_job_handled_error?(span)
-      span.name.to_s.end_with?(*HANDLED_JOB_EVENTS) && span.attributes["messaging.system"] == "active_job"
     end
 
     # A job span records its own exception only when one escaped the job, as
@@ -394,6 +387,16 @@ module Flare
     def self.exception_type(span)
       exception_event(span)&.attributes&.[]("exception.type") ||
         span.status&.description.to_s[ACTIVE_JOB_ERROR_STATUS, 1]
+    end
+
+    # discard_on and retry_on rescue the job's exception, but the ActiveJob
+    # instrumentation still marks the job span failed from their child span,
+    # which ends first on the same thread. The trace processor's SLO check
+    # calls this too, since metrics can be off while tracing is on.
+    def self.note_handled_job(span)
+      return unless span.name.to_s.end_with?(*HANDLED_JOB_EVENTS) && span.attributes["messaging.system"] == "active_job"
+
+      Thread.current[HANDLED_JOB_KEY] = span.parent_span_id
     end
 
     # The last exception the span recorded itself.
