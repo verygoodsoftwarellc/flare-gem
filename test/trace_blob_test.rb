@@ -249,6 +249,22 @@ class TraceBlobTest < Minitest::Test
     assert_equal spans, blob.to_h["spans"], "a second to_h sends the same thing"
   end
 
+  def test_the_exception_that_ended_the_root_goes_out_past_the_limit
+    exporter, tracer = real_tracer
+    tracer.in_span("root") do |root|
+      40.times { root.record_exception(RuntimeError.new("handled")) }
+      tracer.in_span("child") { |span| span.record_exception(KeyError.new("child")) }
+      root.record_exception(ArgumentError.new("gave up"))
+    end
+
+    events = Flare::TraceBlob.new(trace_id: "t", spans: exporter.finished_spans).to_h["spans"]
+      .find { |span| span["name"] == "root" }["events"]
+
+    assert_equal Flare::TraceBlob::EXCEPTIONS_LIMIT, events.length
+    assert_equal({ "exception.type" => "ArgumentError" }, events.last["attributes"])
+    assert_equal events.map { |event| event["timestamp"] }.sort, events.map { |event| event["timestamp"] }
+  end
+
   def test_returns_nil_when_no_spans
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: [])
     assert_nil Flare::TraceBlob.build(trace_id: "x", spans: nil)

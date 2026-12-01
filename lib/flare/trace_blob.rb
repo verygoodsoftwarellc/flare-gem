@@ -35,9 +35,10 @@ module Flare
     ZERO_SPAN_ID = ("\x00".b * 8).freeze
     ROOT_NAME_LIMIT = 255
     # Exceptions recorded in a trace go out as events on the span that raised
-    # them, up to this many per trace, the root's first so the one that ended
-    # the trace is never crowded out. Only the class goes with each: other
-    # events and attributes can carry any value at any size.
+    # them, up to this many per trace. The root's go first, and its last one
+    # always goes, so the exception that ended the trace is never crowded
+    # out. Only the class goes with each: other events and attributes can
+    # carry any value at any size.
     EXCEPTIONS_LIMIT = 32
     # Only the code: instrumentation often puts the exception's message in the
     # status description, and messages are where personal data ends up.
@@ -137,22 +138,37 @@ module Flare
     end
 
     def exceptions_by_span(root)
-      left = EXCEPTIONS_LIMIT
-      ordered = root ? [root] + @spans.reject { |span| span.equal?(root) } : @spans
-      ordered.each_with_object({}.compare_by_identity) do |span, by_span|
-        Array(span.events).each do |event|
-          break if left.zero?
-          next unless event.name == "exception"
+      by_span = {}.compare_by_identity
+      root_events = root ? exception_events(root) : []
+      kept = root_events.first(EXCEPTIONS_LIMIT - 1)
+      kept << root_events.last if root_events.length >= EXCEPTIONS_LIMIT
+      by_span[root] = kept.map { |event| exception_to_h(event) } if kept.any?
 
-          left -= 1
-          type = event.attributes&.[]("exception.type")
-          (by_span[span] ||= []) << {
-            "name"       => "exception",
-            "timestamp"  => iso(event.timestamp),
-            "attributes" => type ? { "exception.type" => type.to_s[0, ROOT_NAME_LIMIT] } : {}
-          }
-        end
+      left = EXCEPTIONS_LIMIT - kept.length
+      @spans.each do |span|
+        break if left.zero?
+        next if span.equal?(root)
+
+        events = exception_events(span).first(left)
+        next if events.empty?
+
+        left -= events.length
+        by_span[span] = events.map { |event| exception_to_h(event) }
       end
+      by_span
+    end
+
+    def exception_events(span)
+      Array(span.events).select { |event| event.name == "exception" }
+    end
+
+    def exception_to_h(event)
+      type = event.attributes&.[]("exception.type")
+      {
+        "name"       => "exception",
+        "timestamp"  => iso(event.timestamp),
+        "attributes" => type ? { "exception.type" => type.to_s[0, ROOT_NAME_LIMIT] } : {}
+      }
     end
 
     def hexify(bytes)
