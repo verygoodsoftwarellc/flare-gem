@@ -108,8 +108,8 @@ class ErrorTrackingRailsTest < Minitest::Test
     jobs = drained.select { |k, _| k.namespace == "job" }.map do |k, v|
       { target: k.target, count: v[:count], failed: v[:error_count] }
     end
-    # The ActiveJob instrumentation needs Rails 7.1+; without it there are no job spans.
-    job_spans = OpenTelemetry::Instrumentation::ActiveJob::Instrumentation.instance.installed?
+    # The ActiveJob instrumentation needs Rails 7.1+; where it fits, its job metrics must show up.
+    job_spans = OpenTelemetry::Instrumentation::ActiveJob::Instrumentation.instance.compatible?
     puts JSON.generate(off: off, statuses: statuses, rows: rows.sort_by { |r| r[:service] }, jobs: jobs.sort_by { |j| j[:target] },
                        job_spans: job_spans, waiting: tracker.waiting_count)
   RUBY
