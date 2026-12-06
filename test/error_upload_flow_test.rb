@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require "json"
+require "timeout"
 require "zlib"
 require "concurrent/executor/immediate_executor"
 require "rails"
@@ -137,6 +138,41 @@ class ErrorUploadFlowTest < Minitest::Test
     @tracker.report(raised, handled: false)
     poll({ "trace_rules" => [], "error_tracking" => true })
     refute @transport.of(:get).last[:headers].key?("Flare-Error-Samples")
+  end
+
+  def test_an_older_poll_without_samples_does_not_refuse_a_later_polls_sample
+    poll({ "error_tracking" => true })
+    incoming = Queue.new
+    ordinary_response = Queue.new
+    sample_response = Queue.new
+    respond = ->(_url, headers) do
+      fingerprint = headers[Flare::ErrorTracker::SAMPLES_HEADER]
+      incoming << fingerprint
+      fingerprint ? sample_response.pop : ordinary_response.pop
+    end
+
+    @transport.stub(:get, respond) do
+      ordinary = Thread.new { @manager.poll_now }
+      assert_nil Timeout.timeout(5) { incoming.pop }
+
+      @tracker.report(raised, handled: false)
+      fingerprint = @tracker.sample_request.first
+      sample = Thread.new { @manager.poll_now }
+      assert_equal fingerprint, Timeout.timeout(5) { incoming.pop }
+
+      ordinary_response << Flare::HttpTransport::Response.new(code: "200", body: '{"error_tracking":true}')
+      assert ordinary.join(5), "ordinary poll finished"
+      sample_response << Flare::HttpTransport::Response.new(code: "200", body: JSON.generate(
+        "error_tracking" => true,
+        "error_uploads" => [{ "fingerprint" => fingerprint, "upload_id" => "u", "key" => "k", "put_url" => "https://r2.example/x" }]
+      ))
+      assert sample.join(5), "sample poll finished"
+
+      assert_equal 0, @tracker.refused_count.value
+      assert_equal 1, @tracker.upload_count.value
+    ensure
+      [ordinary, sample].compact.each { |thread| thread.kill.join }
+    end
   end
 
   def test_failed_put_skips_notify

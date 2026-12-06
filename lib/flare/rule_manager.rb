@@ -37,7 +37,6 @@ module Flare
       @pool        = pool
       @slo_manager = slo_manager
       @error_tracker = error_tracker
-      @requested_samples = []
       @rules_url   = "#{base_url.to_s.chomp('/')}/api/rules"
       @api_key     = api_key
       @project     = project
@@ -102,14 +101,15 @@ module Flare
     def poll
       return if @stopped_due_to_auth
 
-      response = @transport.get(@rules_url, request_headers)
+      requested_samples = @error_tracker ? @error_tracker.sample_request : []
+      response = @transport.get(@rules_url, request_headers(requested_samples))
       @poll_count.increment
 
       case response.code
       when "304"
         @marker.sweep
       when "200"
-        apply(JSON.parse(response.body))
+        apply(JSON.parse(response.body), requested_samples)
         @etag = response.header("ETag")
         @marker.sweep
       when "401", "403"
@@ -122,7 +122,7 @@ module Flare
       end
     end
 
-    def request_headers
+    def request_headers(requested_samples)
       headers = ClientHeaders.to_h.merge(
         "Authorization"     => "Bearer #{@api_key}",
         "Flare-Project"     => @project,
@@ -131,8 +131,7 @@ module Flare
       headers["If-None-Match"] = @etag if @etag
       # Asks for upload URLs for waiting error samples. Left off when none
       # wait, so an unchanged poll still gets a 304.
-      @requested_samples = @error_tracker ? @error_tracker.sample_request : []
-      headers[ErrorTracker::SAMPLES_HEADER] = @requested_samples.join(",") unless @requested_samples.empty?
+      headers[ErrorTracker::SAMPLES_HEADER] = requested_samples.join(",") unless requested_samples.empty?
       headers
     end
 
@@ -143,7 +142,7 @@ module Flare
     #     "error_uploads": [{ "fingerprint", "upload_id", "key", "put_url", "expires_at" }] }
     # The `slo_rules` key is optional; the rules poll is authoritative, so an
     # absent array clears any prior SLO config (update treats nil as empty).
-    def apply(payload)
+    def apply(payload, requested_samples)
       rules = payload["trace_rules"] || []
       @sampler.update_rules(rules)
 
@@ -152,7 +151,7 @@ module Flare
 
       @slo_manager&.update(payload["slo_rules"])
       # Error tracking is off unless this response says otherwise.
-      @error_tracker&.apply_rules(payload, requested: @requested_samples)
+      @error_tracker&.apply_rules(payload, requested: requested_samples)
     end
   end
 end
