@@ -181,12 +181,14 @@ class AIClientsSetupTest < Minitest::Test
     end
   end
 
-  def test_accepts_null_cursor_servers_as_empty
-    write_json(File.join(@home, ".cursor", "mcp.json"), "mcpServers" => nil)
+  def test_accepts_null_and_false_cursor_servers_as_empty
+    [nil, false].each do |value|
+      write_json(File.join(@home, ".cursor", "mcp.json"), "mcpServers" => value)
 
-    run_setup(FakeRunner.new, input: "y\n")
+      run_setup(FakeRunner.new, input: "y\n")
 
-    assert_equal URL, cursor_config.dig("mcpServers", "flare", "url")
+      assert_equal URL, cursor_config.dig("mcpServers", "flare", "url")
+    end
   end
 
   def test_reports_a_failed_client_and_carries_on
