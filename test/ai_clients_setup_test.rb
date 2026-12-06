@@ -163,6 +163,23 @@ class AIClientsSetupTest < Minitest::Test
     assert_includes out, "already has a different flare server"
   end
 
+  def test_reports_a_non_object_cursor_configuration_without_writing_it
+    path = File.join(@home, ".cursor", "mcp.json")
+
+    [[], { "mcpServers" => [] }, { "mcpServers" => false }].each do |value|
+      write_json(path, value)
+      original = File.binread(path)
+      runner = FakeRunner.new
+
+      out = run_setup(runner, input: "y\n")
+
+      assert_includes out, "Couldn't connect Cursor: ~/.cursor/mcp.json"
+      assert_includes out, "must be a JSON object"
+      refute run_setup(runner, input: "", ask: false, result: true)
+      assert_equal original, File.binread(path)
+    end
+  end
+
   def test_reports_a_failed_client_and_carries_on
     install("claude")
     FileUtils.mkdir_p(File.join(@home, ".cursor"))

@@ -149,7 +149,11 @@ module Flare
     def connect_cursor
       path = File.join(@home, ".cursor", "mcp.json")
       document = File.exist?(path) ? JSON.parse(File.read(path)) : {}
-      servers = document["mcpServers"] ||= {}
+      return failed(:cursor, output: "~/.cursor/mcp.json must be a JSON object") unless document.is_a?(Hash)
+
+      servers = document.fetch("mcpServers") { document["mcpServers"] = {} }
+      return failed(:cursor, output: "~/.cursor/mcp.json mcpServers must be a JSON object") unless servers.is_a?(Hash)
+
       entry = { "url" => url }
 
       if servers.key?(SERVER_NAME)
