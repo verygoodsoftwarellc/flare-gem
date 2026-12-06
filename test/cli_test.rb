@@ -171,6 +171,16 @@ class SetupCommandGitignoreTest < Minitest::Test
     assert_includes contents, "flare.sqlite3*"
   end
 
+  def test_adds_entries_without_decoding_the_existing_gitignore
+    path = File.join(@dir, ".gitignore")
+    File.binwrite(path, "# Caf\xE9\n".b)
+    File.write(File.join(@dir, ".env"), "FLARE_KEY=abc\n")
+
+    capture_io { Flare::SetupCommand.new.send(:add_gitignore_entries) }
+
+    assert_equal "# Caf\xE9\n.env\nflare.sqlite3*\n".b, File.binread(path)
+  end
+
   def test_skips_existing_gitignore_entries
     File.write(File.join(@dir, ".gitignore"), ".env\nflare.sqlite3*\n")
 
