@@ -84,7 +84,7 @@ module Flare
       tracestate = tracestate_from(parent_context)
 
       rules.each do |rule|
-        next unless matches?(rule, attributes)
+        next unless matches?(rule, attributes, kind)
         next unless trace_id_ratio(trace_id) < rule.rate
 
         merged = (attributes || {}).merge(RULE_ID_ATTRIBUTE => rule.id)
@@ -116,9 +116,16 @@ module Flare
         OpenTelemetry::Trace::Tracestate::DEFAULT
     end
 
-    def matches?(rule, attributes)
+    def matches?(rule, attributes, kind)
       return false if attributes.nil?
-      rule.match_attributes.all? { |k, v| attributes[k] == v }
+
+      rule.match_attributes.all? do |key, expected|
+        value = attributes[key]
+        if value.nil? && kind == :consumer && key == "code.namespace" && attributes["messaging.system"] == "sidekiq"
+          value = attributes["messaging.sidekiq.job_class"]
+        end
+        value == expected
+      end
     end
 
     def validate(raw)

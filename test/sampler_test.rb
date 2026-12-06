@@ -23,6 +23,19 @@ class SamplerTest < Minitest::Test
     assert_equal 1, result.attributes[Flare::Sampler::RULE_ID_ATTRIBUTE]
   end
 
+  def test_matches_a_sidekiq_consumer_by_its_job_class
+    @sampler.update_rules([rule(id: 1, match: { "code.namespace" => "DailyJob" }, rate: 1.0)])
+    attrs = { "messaging.system" => "sidekiq", "messaging.sidekiq.job_class" => "DailyJob" }
+
+    result = sample(attrs: attrs, trace_id: low_trace_id, kind: :consumer)
+    assert result.sampled?
+    assert_equal 1, result.attributes[Flare::Sampler::RULE_ID_ATTRIBUTE]
+
+    refute sample(attrs: attrs, trace_id: low_trace_id, kind: :producer).sampled?
+    refute sample(attrs: attrs.merge("code.namespace" => "OtherJob"), trace_id: low_trace_id, kind: :consumer).sampled?
+    refute sample(attrs: attrs.merge("messaging.sidekiq.job_class" => "OtherJob"), trace_id: low_trace_id, kind: :consumer).sampled?
+  end
+
   def test_returns_record_only_when_ratio_exceeds_rule_rate
     @sampler.update_rules([rule(id: 1, match: { "code.namespace" => "UsersJob" }, rate: 0.1)])
     result = sample(attrs: { "code.namespace" => "UsersJob" }, trace_id: high_trace_id)
@@ -210,13 +223,13 @@ class SamplerTest < Minitest::Test
     { "id" => id, "match_attributes" => match, "rate" => rate }
   end
 
-  def sample(attrs:, trace_id:, parent: nil)
+  def sample(attrs:, trace_id:, parent: nil, kind: :server)
     @sampler.should_sample?(
       trace_id:       trace_id,
       parent_context: parent,
       links:          nil,
       name:           "test",
-      kind:           :server,
+      kind:           kind,
       attributes:     attrs
     )
   end
