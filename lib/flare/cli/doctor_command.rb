@@ -112,7 +112,7 @@ module Flare
       # If explicitly disabled in the initializer, skip database check
       init_path = File.join(Dir.pwd, "config/initializers/flare.rb")
       if File.exist?(init_path)
-        content = File.read(init_path)
+        content = File.binread(init_path)
         return false if content.match?(/^\s*config\.spans_enabled\s*=\s*false/)
       end
 

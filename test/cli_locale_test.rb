@@ -58,6 +58,7 @@ class CLILocaleTest < Minitest::Test
   def test_doctor_and_status_read_project_files_with_non_utf8_bytes
     File.binwrite(File.join(@app, ".env"), "FLARE_KEY=abc\nGREETING=Caf\xE9\n".b)
     File.binwrite(File.join(@app, ".gitignore"), "# Caf\xE9\n/.env*\n/db/flare.sqlite3*\n".b)
+    File.binwrite(File.join(@app, "config", "initializers", "flare.rb"), "# Caf\xE9\n".b, mode: "ab")
 
     out, err, status = flare("doctor")
     assert status.success?, err
