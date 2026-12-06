@@ -151,7 +151,7 @@ module Flare
       document = File.exist?(path) ? JSON.parse(File.read(path)) : {}
       return failed(:cursor, output: "~/.cursor/mcp.json must be a JSON object") unless document.is_a?(Hash)
 
-      servers = document.fetch("mcpServers") { document["mcpServers"] = {} }
+      servers = document["mcpServers"] ||= {}
       return failed(:cursor, output: "~/.cursor/mcp.json mcpServers must be a JSON object") unless servers.is_a?(Hash)
 
       entry = { "url" => url }

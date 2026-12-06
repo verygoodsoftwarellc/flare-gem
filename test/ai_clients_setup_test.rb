@@ -165,19 +165,28 @@ class AIClientsSetupTest < Minitest::Test
 
   def test_reports_a_non_object_cursor_configuration_without_writing_it
     path = File.join(@home, ".cursor", "mcp.json")
+    FileUtils.mkdir_p(File.join(@home, "Library", "Application Support", "Claude"))
 
-    [[], { "mcpServers" => [] }, { "mcpServers" => false }].each do |value|
+    [[], { "mcpServers" => [] }].each do |value|
       write_json(path, value)
       original = File.binread(path)
-      runner = FakeRunner.new
+      setup = build_setup(FakeRunner.new, input: "")
 
-      out = run_setup(runner, input: "y\n")
+      out, = capture_io { refute setup.run(ask: false) }
 
       assert_includes out, "Couldn't connect Cursor: ~/.cursor/mcp.json"
       assert_includes out, "must be a JSON object"
-      refute run_setup(runner, input: "", ask: false, result: true)
+      assert_includes out, "Claude Desktop: in Settings, add a custom connector"
       assert_equal original, File.binread(path)
     end
+  end
+
+  def test_accepts_null_cursor_servers_as_empty
+    write_json(File.join(@home, ".cursor", "mcp.json"), "mcpServers" => nil)
+
+    run_setup(FakeRunner.new, input: "y\n")
+
+    assert_equal URL, cursor_config.dig("mcpServers", "flare", "url")
   end
 
   def test_reports_a_failed_client_and_carries_on
@@ -204,7 +213,14 @@ class AIClientsSetupTest < Minitest::Test
   private
 
   def run_setup(runner, input:, ask: true, result: false)
-    setup = Flare::AIClientsSetup.new(
+    setup = build_setup(runner, input: input)
+    connected = nil
+    out, = capture_io { connected = setup.run(ask: ask) }
+    result ? connected : out
+  end
+
+  def build_setup(runner, input:)
+    Flare::AIClientsSetup.new(
       host: "https://flare.am/",
       input: StringIO.new(input),
       env: { "PATH" => @bin },
@@ -212,9 +228,6 @@ class AIClientsSetupTest < Minitest::Test
       platform: "arm64-darwin25",
       runner: runner
     )
-    connected = nil
-    out, = capture_io { connected = setup.run(ask: ask) }
-    result ? connected : out
   end
 
   def install(*names)
