@@ -62,7 +62,7 @@ module Flare
         return true
       end
 
-      contents = File.read(gitignore_path)
+      contents = File.binread(gitignore_path)
       missing = []
       missing << ".env" if key_in_dotenv? && !env_ignored?(contents)
       missing << "flare.sqlite3*" unless contents.include?("flare.sqlite3")

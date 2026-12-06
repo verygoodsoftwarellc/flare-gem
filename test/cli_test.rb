@@ -280,6 +280,16 @@ class SetupCommandDotenvTest < Minitest::Test
     refute_includes contents, "old_token"
   end
 
+  def test_replacing_the_key_preserves_non_utf8_dotenv_bytes
+    path = File.join(@dir, ".env")
+    File.binwrite(path, "GREETING=Caf\xE9\nFLARE_KEY=old_token\n".b)
+
+    cmd = Flare::SetupCommand.new(force: false)
+    capture_io { cmd.send(:save_to_dotenv, "new_token") }
+
+    assert_equal "GREETING=Caf\xE9\nFLARE_KEY=new_token\n".b, File.binread(path)
+  end
+
   def test_creates_dotenv_when_user_confirms
     cmd = Flare::SetupCommand.new(force: false)
 

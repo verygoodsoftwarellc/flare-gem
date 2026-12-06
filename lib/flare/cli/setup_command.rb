@@ -319,13 +319,14 @@ module Flare
       env_path = File.join(Dir.pwd, ".env")
 
       if File.exist?(env_path)
-        contents = File.read(env_path)
+        contents = File.binread(env_path)
+        key_entry = "FLARE_KEY=#{token}".b
         if contents.match?(/^FLARE_KEY=/)
-          contents.gsub!(/^FLARE_KEY=.*$/, "FLARE_KEY=#{token}")
+          contents = contents.gsub(/^FLARE_KEY=.*$/) { key_entry }
         else
-          contents = contents.chomp + "\nFLARE_KEY=#{token}\n"
+          contents = contents.chomp + "\n#{key_entry}\n"
         end
-        File.write(env_path, contents)
+        File.binwrite(env_path, contents)
         puts "  Token saved to .env"
       else
         print "  .env file not found. Create it? (y/n): "
@@ -400,7 +401,7 @@ module Flare
       gitignore_path = File.join(Dir.pwd, ".gitignore")
       return unless File.exist?(gitignore_path)
 
-      contents = File.read(gitignore_path)
+      contents = File.binread(gitignore_path)
       entries_to_add = []
 
       entries_to_add << ".env" if (@saved_to_dotenv || key_in_dotenv?) && !env_ignored?(contents)
