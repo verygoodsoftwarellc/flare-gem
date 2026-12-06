@@ -85,6 +85,18 @@ class CLIRequestsTest < Minitest::Test
     end
   end
 
+  def test_rejects_an_extra_positional_argument
+    in_app do |dir|
+      create_database(dir).close
+
+      out, err, status = flare(dir, "requests", "posts", "--json")
+
+      assert_equal 1, status.exitstatus
+      assert_empty out
+      assert_equal "Usage: flare requests [options]\n", err
+    end
+  end
+
   def test_rejects_a_last_below_one
     in_app do |dir|
       create_database(dir).close

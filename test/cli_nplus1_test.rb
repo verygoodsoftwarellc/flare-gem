@@ -160,6 +160,18 @@ class CLINplus1Test < Minitest::Test
     end
   end
 
+  def test_rejects_an_extra_positional_argument
+    in_app do |dir|
+      create_database(dir).close
+
+      out, err, status = flare(dir, "nplus1", "posts", "--json")
+
+      assert_equal 1, status.exitstatus
+      assert_empty out
+      assert_equal "Usage: flare nplus1 [options]\n", err
+    end
+  end
+
   def test_explains_a_missing_database
     in_app do |dir|
       _, err, status = flare(dir, "nplus1")
