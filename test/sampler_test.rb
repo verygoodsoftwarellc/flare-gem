@@ -32,6 +32,7 @@ class SamplerTest < Minitest::Test
     assert_equal 1, result.attributes[Flare::Sampler::RULE_ID_ATTRIBUTE]
 
     refute sample(attrs: attrs, trace_id: low_trace_id, kind: :producer).sampled?
+    refute sample(attrs: attrs.merge("messaging.system" => "active_job"), trace_id: low_trace_id, kind: :consumer).sampled?
     refute sample(attrs: attrs.merge("code.namespace" => "OtherJob"), trace_id: low_trace_id, kind: :consumer).sampled?
     refute sample(attrs: attrs.merge("messaging.sidekiq.job_class" => "OtherJob"), trace_id: low_trace_id, kind: :consumer).sampled?
   end
