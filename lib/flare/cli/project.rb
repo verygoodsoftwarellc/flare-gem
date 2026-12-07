@@ -17,7 +17,7 @@ module Flare
       # by hand. Setup and doctor both treat that .env as needing to be ignored.
       def key_in_dotenv?
         env_path = File.join(Dir.pwd, ".env")
-        File.exist?(env_path) && File.read(env_path).match?(/^FLARE_KEY=.+/)
+        File.exist?(env_path) && File.binread(env_path).match?(/^FLARE_KEY=.+/)
       end
 
       def credentials_exist?

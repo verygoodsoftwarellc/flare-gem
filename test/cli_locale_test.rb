@@ -55,6 +55,21 @@ class CLILocaleTest < Minitest::Test
     assert_includes out, "set in .env"
   end
 
+  def test_doctor_and_status_read_project_files_with_non_utf8_bytes
+    File.binwrite(File.join(@app, ".env"), "FLARE_KEY=abc\nGREETING=Caf\xE9\n".b)
+    File.binwrite(File.join(@app, ".gitignore"), "# Caf\xE9\n/.env*\n/db/flare.sqlite3*\n".b)
+    File.binwrite(File.join(@app, "config", "initializers", "flare.rb"), "# Caf\xE9\n".b, mode: "ab")
+
+    out, err, status = flare("doctor")
+    assert status.success?, err
+    assert_includes out, "FLARE_KEY configured"
+    assert_includes out, ".gitignore entries present"
+
+    out, err, status = flare("status")
+    assert status.success?, err
+    assert_includes out, "set in .env"
+  end
+
   def test_connect_reads_a_utf8_claude_config_without_a_utf8_locale
     File.write(File.join(@home, ".claude.json"), %({"projects":{"/Users/josé/app":{}},"mcpServers":{}}))
     claude = File.join(@home, "bin", "claude")

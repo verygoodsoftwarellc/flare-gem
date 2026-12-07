@@ -171,6 +171,16 @@ class SetupCommandGitignoreTest < Minitest::Test
     assert_includes contents, "flare.sqlite3*"
   end
 
+  def test_adds_entries_without_decoding_the_existing_gitignore
+    path = File.join(@dir, ".gitignore")
+    File.binwrite(path, "# Caf\xE9\n".b)
+    File.write(File.join(@dir, ".env"), "FLARE_KEY=abc\n")
+
+    capture_io { Flare::SetupCommand.new.send(:add_gitignore_entries) }
+
+    assert_equal "# Caf\xE9\n.env\nflare.sqlite3*\n".b, File.binread(path)
+  end
+
   def test_skips_existing_gitignore_entries
     File.write(File.join(@dir, ".gitignore"), ".env\nflare.sqlite3*\n")
 
@@ -278,6 +288,16 @@ class SetupCommandDotenvTest < Minitest::Test
     contents = File.read(File.join(@dir, ".env"))
     assert_includes contents, "FLARE_KEY=new_token"
     refute_includes contents, "old_token"
+  end
+
+  def test_replacing_the_key_preserves_non_utf8_dotenv_bytes
+    path = File.join(@dir, ".env")
+    File.binwrite(path, "GREETING=Caf\xE9\nFLARE_KEY=old_token\n".b)
+
+    cmd = Flare::SetupCommand.new(force: false)
+    capture_io { cmd.send(:save_to_dotenv, "new_token") }
+
+    assert_equal "GREETING=Caf\xE9\nFLARE_KEY=new_token\n".b, File.binread(path)
   end
 
   def test_creates_dotenv_when_user_confirms
