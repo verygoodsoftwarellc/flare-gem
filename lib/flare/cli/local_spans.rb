@@ -15,12 +15,12 @@ module Flare
 
       # Parses the options these commands share, returning the other arguments.
       # Pass last_help for commands that read several requests.
-      def parse_options(argv, banner:, last_help: nil)
+      def parse_options(argv, banner:, last_help: nil, positionals: 0)
         @limit = DEFAULT_LIMIT
         @json = false
         @database_path = default_database_path
 
-        OptionParser.new do |opts|
+        arguments = OptionParser.new do |opts|
           opts.banner = banner
           if last_help
             opts.on("--last N", Integer, "#{last_help} (default: #{DEFAULT_LIMIT})") do |n|
@@ -32,6 +32,9 @@ module Flare
           opts.on("--json", "Print JSON instead of text") { @json = true }
           opts.on("--db PATH", "Spans database (default: db/flare.sqlite3)") { |path| @database_path = File.expand_path(path) }
         end.parse!(argv)
+        abort(banner) unless arguments.size == positionals
+
+        arguments
       rescue OptionParser::ParseError => e
         $stderr.puts e.message
         exit 1

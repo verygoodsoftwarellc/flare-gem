@@ -15,13 +15,7 @@ module Flare
     USAGE = "Usage: flare request <trace_id> [options]"
 
     def initialize(argv)
-      arguments = parse_options(argv, banner: USAGE)
-
-      unless arguments.size == 1
-        $stderr.puts USAGE
-        exit 1
-      end
-      @trace_id = arguments.first
+      @trace_id = parse_options(argv, banner: USAGE, positionals: 1).first
     end
 
     def run
