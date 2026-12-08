@@ -69,11 +69,62 @@ class MetricStorageTest < Minitest::Test
 
     # Check result has the data
     assert_equal 2, result.size
-    assert_equal({ count: 1, sum_ms: 100, error_count: 0, slow_count: 0 }, result[key1])
+    assert_equal({ count: 1, sum_ms: 100, error_count: 0, slow_count: 0, latency_buckets: [0, 0, 0, 0, 0, 0, 1], max_ms: 100 }, result[key1])
     assert_equal({ count: 1, sum_ms: 50, error_count: 0, slow_count: 0 }, result[key2])
 
     # Check storage is now empty
     assert @storage.empty?
+  end
+
+  def test_only_web_and_job_keys_count_latency_buckets
+    %w[web job db http cache view sdk error].each do |namespace|
+      @storage.increment(create_key(namespace, "svc", "target", "op"), duration_ms: 3)
+    end
+
+    with_buckets = @storage.drain.select { |_key, values| values.key?(:latency_buckets) || values.key?(:max_ms) }
+
+    assert_equal %w[job web], with_buckets.keys.map(&:namespace).sort
+    with_buckets.each_value do |values|
+      assert_equal [0, 0, 1], values[:latency_buckets]
+      assert_equal 3, values[:max_ms]
+    end
+  end
+
+  def test_adding_a_web_count_without_buckets_sends_the_count_without_buckets
+    key = create_key("web", "rails", "UsersController", "show")
+    @storage.increment(key, duration_ms: 10)
+    @storage.add(key, count: 2, sum_ms: 30)
+
+    assert_equal({ count: 3, sum_ms: 40, error_count: 0, slow_count: 0 }, @storage.drain[key])
+  end
+
+  def test_drains_racing_increments_send_buckets_that_add_up_to_count
+    key = create_key("web", "rails", "UsersController", "show")
+    running = true
+    writers = 4.times.map do |i|
+      Thread.new do
+        n = 0
+        loop do
+          @storage.increment(key, duration_ms: (n += 1) % 400 + i)
+          Thread.pass if (n % 50).zero?
+          break unless running
+        end
+      end
+    end
+
+    drained = 200.times.filter_map do
+      Thread.pass
+      @storage.drain[key]
+    end
+    running = false
+    writers.each(&:join)
+    drained << @storage.drain[key] if @storage[key]
+
+    refute_empty drained
+    drained.each do |values|
+      # A counter drained before its first increment lands sends no buckets.
+      assert_equal values[:count], values.fetch(:latency_buckets, []).sum
+    end
   end
 
   def test_drain_returns_frozen_hash

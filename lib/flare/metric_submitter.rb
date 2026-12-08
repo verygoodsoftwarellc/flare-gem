@@ -111,7 +111,7 @@ module Flare
           sum_ms: values[:sum_ms],
           error_count: values[:error_count],
           slow_count: values.fetch(:slow_count, 0)
-        }
+        }.merge(values.slice(:latency_buckets, :max_ms)) # web and job only (MetricCounter#to_h)
       end
 
       payload = {
