@@ -4,40 +4,21 @@ require "json"
 require "zlib"
 
 require_relative "error_fingerprint"
+require_relative "error_message"
 require_relative "utf8"
 require_relative "version"
 
 module Flare
   # One stored copy of an error occurrence, uploaded to R2 the first time a
-  # process sees a fingerprint. No values leave the process: the message keeps
-  # only plain words, and params are names and types only.
+  # process sees a fingerprint. The message is cleaned by ErrorMessage, and
+  # params are names and types only.
   module ErrorSample
     MAX_FRAMES = 200
     MAX_BYTES = 256 * 1024
-    MAX_MESSAGE_BYTES = 4_096
     MAX_PARAM_NAMES = 100
     MAX_NAME_BYTES = 200
     MAX_SHOWN_SIZE = 20
     MASK = "?"
-
-    # Messages keep plain words and mask every other token, so a value can't
-    # slip through a pattern nobody thought of: "Couldn't find User with
-    # 'id'=123" -> "Couldn't find User with ?=?". A plain word is letters
-    # (with _ and inner apostrophes or hyphens), plus sentence punctuation
-    # around it.
-    PLAIN_WORD = /\A[\p{L}_]+(?:['’-][\p{L}_]+)*\z/
-    LEADING = /\A[(\[{]*/
-    TRAILING = /[.,;:!?)\]}]*\z/
-    # Plain words can still be data when they're quoted or assigned, so those
-    # are masked whole first. A quote right after a letter is an apostrophe
-    # ("Couldn't"). One that never closes (or was cut off) masks to the end; a
-    # lone backslash at the end counts as part of it.
-    QUOTED = /(?<!\w)(?:"(?:[^"\\]|\\.?)*+(?:"|\z)|'(?:[^'\\]|\\.?)*+(?:'|\z)|`(?:[^`\\]|\\.?)*+(?:`|\z))/m
-    # Whatever follows "=": Postgres' "Key (email)=(jane smith)", "token = abc".
-    # A parenthesized value runs to the last ")" in the message (the value can
-    # hold one or span lines), or to the end.
-    ASSIGNED = /(?<==)[ \t]*(?:#{QUOTED}[^\s,;)\]}]*|\((?m:.*)\)|\((?m:.*)|[^\s,;)\]}]+)/
-    QUOTED_OR_ASSIGNED = /#{ASSIGNED}|#{QUOTED}/
 
     # Param keys are usually identifiers. Anything else, or an identifier
     # that's really an id or digest, may be data.
@@ -45,26 +26,6 @@ module Flare
     ID_KEY = /\A(?:\h{8}-\h{4}-\h{4}-\h{4}-\h{12}|(?:0x)?(?=\h*\d)(?=\h*[a-f])\h{8,})\z/i
 
     module_function
-
-    def scrub_message(message)
-      text = UTF8.scrub(message.to_s)
-      text = "#{text.byteslice(0, MAX_MESSAGE_BYTES).scrub("")} ..." if text.bytesize > MAX_MESSAGE_BYTES
-
-      text.gsub(QUOTED_OR_ASSIGNED, MASK).gsub(/\S+/) do |token|
-        token.split(/(=)/).map { |part| part == "=" ? part : scrub_word(part) }.join
-      end
-    end
-
-    # A word with its punctuation: kept when plain or already masked.
-    def scrub_word(word)
-      lead = word[LEADING]
-      rest = word.delete_prefix(lead)
-      trail = rest[TRAILING]
-      core = rest.delete_suffix(trail)
-      return word if core.empty? || core == MASK || core.match?(PLAIN_WORD)
-
-      "#{lead}#{MASK}#{trail}"
-    end
 
     # Up to MAX_FRAMES frames. Every app frame stays; when there are too many,
     # gem frames are cut from the middle, keeping those nearest the top (where
@@ -135,12 +96,12 @@ module Flare
 
     def build(exception:, class_name:, fingerprint:, frames:, handled:, operation:, occurred_at:,
               revision: nil, host: nil, hex_trace_id: nil, route: nil, params: [], param_types: {},
-              source: nil)
+              source: nil, messages: :filtered)
       sample = {
         schema_version: 1,
         fingerprint: fingerprint,
         class: class_name,
-        message: scrub_message(exception.message),
+        message: ErrorMessage.from(exception, messages),
         handled: handled,
         operation: operation,
         route: route,
@@ -157,7 +118,7 @@ module Flare
         frames: frames.select(&:app).map(&:normalized).uniq.first(ErrorFingerprint::FINGERPRINT_FRAMES * 4),
       }
       cause = exception.cause
-      sample[:cause] = { class: cause.class.name, message: scrub_message(cause.message) } if cause
+      sample[:cause] = { class: cause.class.name, message: ErrorMessage.from(cause, messages) } if cause
       fit(UTF8.scrub(sample), frames)
     end
 

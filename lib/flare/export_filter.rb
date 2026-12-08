@@ -233,12 +233,14 @@ module Flare
     # user[password]=x is checked as nested params, so filters written as
     # "user.password" apply to it too.
     def param_kept?(key, value)
-      unless key.include?("[")
+      path = key.split(/[\[\]]+/).reject(&:empty?)
+      # A key that's only brackets, like the "[" in "handlers: [:raw", has no
+      # name to nest, so it's checked as it is.
+      if !key.include?("[") || path.empty?
         result = @parameter_filter.filter_param(key, value)
         return result.equal?(value) || result == value
       end
 
-      path = key.split(/[\[\]]+/).reject(&:empty?)
       nested = path.reverse.inject(value) { |inner, part| { part => inner } }
       @parameter_filter.filter(nested) == nested
     end

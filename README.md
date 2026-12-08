@@ -140,6 +140,9 @@ Flare.configure do |config|
   # Exceptions Flare ignores (see below)
   config.ignore_errors << "MyApp::RetryLaterError"
 
+  # How error messages are cleaned before they're sent (see below)
+  config.error_messages = :filtered
+
   # Subscribe to custom notification prefixes (default: ["app."])
   config.subscribe_patterns << "mycompany."
 
@@ -162,6 +165,19 @@ Add your own, remove a default, or replace the list:
 config.ignore_errors << "MyApp::RetryLaterError"
 config.ignore_errors.delete("ActiveRecord::RecordNotFound")  # count missing records again
 config.ignore_errors = []  # count every exception
+```
+
+### Error messages
+
+Flare sends one sample of each new error to flare.am, with its message cleaned first. `config.error_messages` picks how:
+
+- `:filtered` (default) keeps the message and takes out what looks like a secret or personal data: logins and filtered query values in URLs, auth headers, `key=value` pairs your `filter_parameters` cover, emails, phone numbers, card numbers, SSNs, public IP addresses, tokens and keys, Postgres row values, and quoted text with a space in it (like `'Jane Smith'`). `Hyper returned HTTP 502` and `got 'Unsubscribe'` stay as they are. A name that isn't quoted can still get through, as it can with other error trackers.
+- `:strict` keeps only plain words and code (class names, symbols, the missing method's name) and replaces every other token with `?`, so no value is sent: `Hyper returned HTTP ?`.
+
+In both, an object's inspect output keeps only its class (`#<TCPSocket>`), and params are sent as names and types only.
+
+```ruby
+config.error_messages = :strict
 ```
 
 ## Custom Instrumentation

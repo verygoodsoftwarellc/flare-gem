@@ -10,6 +10,13 @@ module Flare
     attr_accessor :max_spans
     attr_accessor :ignore_request
     attr_accessor :ignore_errors
+
+    # How error messages are cleaned before a sample leaves the process.
+    # :filtered (default) keeps values like status codes and URLs and takes
+    # out secrets and personal data: logins, tokens, emails, phone and card
+    # numbers, filter_parameters pairs. :strict keeps only plain words and
+    # code. See ErrorMessage.
+    attr_accessor :error_messages
     attr_writer :database_path
 
     # Spans: detailed trace data stored in SQLite (default: development only)
@@ -86,6 +93,7 @@ module Flare
       @database_path = nil
       @ignore_request = ->(request) { false }
       @ignore_errors = DEFAULT_IGNORE_ERRORS.dup
+      @error_messages = :filtered
       @subscribe_patterns = DEFAULT_SUBSCRIBE_PATTERNS.dup
       @debug = ENV["FLARE_DEBUG"] == "1"
       @revision = ENV["FLARE_REVISION"]

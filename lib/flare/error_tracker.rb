@@ -248,7 +248,8 @@ module Flare
           route: route_for(controller, span),
           params: param_names,
           param_types: param_types,
-          source: source&.to_s
+          source: source&.to_s,
+          messages: @configuration.error_messages
         )
       end
     end

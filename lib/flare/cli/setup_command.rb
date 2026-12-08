@@ -58,6 +58,11 @@ module Flare
         # config.ignore_errors << "MyApp::RetryLaterError"
         # config.ignore_errors.delete("ActiveRecord::RecordNotFound")
 
+        # Error messages keep values like status codes and URLs, with secrets
+        # and personal data (emails, tokens, card numbers...) taken out.
+        # :strict keeps only plain words and code instead.
+        # config.error_messages = :strict
+
         # ── Metrics (remote monitoring) ────────────────────────────────────
         # Metrics aggregate span data into counts, durations, and error rates.
         # Enabled by default in development and production (disabled in test).
