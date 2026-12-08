@@ -6,6 +6,7 @@ require "stringio"
 require "zlib"
 require "flare/backoff_policy"
 require "flare/metric_key"
+require "flare/metric_storage"
 require "flare/metric_submitter"
 
 class MetricSubmitterTest < Minitest::Test
@@ -39,6 +40,26 @@ class MetricSubmitterTest < Minitest::Test
     payload = JSON.parse(Zlib::GzipReader.new(StringIO.new(body)).read)
 
     assert_equal 2, payload.fetch("metrics").first.fetch("slow_count")
+  end
+
+  def test_build_body_sends_latency_buckets_and_max_for_web_and_job_metrics_only
+    bucket = Time.utc(2026, 1, 1, 12, 30)
+    web = Flare::MetricKey.new(bucket: bucket, namespace: "web", service: "rails", target: "HomeController#index", operation: "2xx")
+    db = Flare::MetricKey.new(bucket: bucket, namespace: "db", service: "postgresql", target: "users", operation: "SELECT")
+    storage = Flare::MetricStorage.new
+    [0, 3, 3, 40, 1001].each { |ms| storage.increment(web, duration_ms: ms) }
+    storage.increment(db, duration_ms: 3)
+
+    body = metric_submitter.send(:build_body, storage.drain, "req-1")
+    metrics = JSON.parse(Zlib::GzipReader.new(StringIO.new(body)).read).fetch("metrics").to_h { |m| [m.fetch("namespace"), m] }
+
+    assert_equal({
+      "bucket" => "2026-01-01T12:30:00Z", "namespace" => "web", "service" => "rails", "target" => "HomeController#index",
+      "operation" => "2xx", "count" => 5, "sum_ms" => 1047, "error_count" => 0, "slow_count" => 0,
+      "latency_buckets" => [1, 0, 2, 0, 0, 1, 0, 0, 0, 0, 1], "max_ms" => 1001
+    }, metrics.fetch("web"))
+    refute metrics.fetch("db").key?("latency_buckets")
+    refute metrics.fetch("db").key?("max_ms")
   end
 
   def test_propagates_remaining_timeout_to_submission

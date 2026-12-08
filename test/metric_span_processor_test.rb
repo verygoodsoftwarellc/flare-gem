@@ -490,6 +490,52 @@ class MetricSpanProcessorTest < Minitest::Test
     assert_equal 150, counter[:sum_ms]
   end
 
+  # Latency buckets use the same whole-millisecond duration as sum_ms.
+  def test_web_requests_count_latency_buckets_from_the_rounded_duration
+    [1_400_000, 1_600_000, 1_000_400_000, 1_000_600_000].each do |end_ns|
+      @processor.on_end(web_span(status: 200, start_ns: 0, end_ns: end_ns))
+    end
+
+    values = @storage.drain.values.first
+    assert_equal 4, values[:count]
+    assert_equal 1 + 2 + 1000 + 1001, values[:sum_ms]
+    assert_equal [1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1], values[:latency_buckets]
+    assert_equal 1001, values[:max_ms]
+  end
+
+  def test_jobs_count_latency_buckets
+    @processor.on_end(MockSpan.new(kind: :consumer, parent_span_id: nil, name: "MyJob process",
+                                   attributes: { "code.namespace" => "MyJob", "code.function" => "perform", "messaging.system" => "sidekiq" },
+                                   start_ns: 0, end_ns: 3_000_000_000))
+
+    values = @storage.drain.values.first
+    assert_equal [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], values[:latency_buckets]
+    assert_equal 3000, values[:max_ms]
+  end
+
+  def test_only_web_and_job_metrics_count_latency_buckets
+    [
+      web_span(status: 200, start_ns: 0, end_ns: 5_000_000),
+      MockSpan.new(kind: :consumer, parent_span_id: nil, name: "MyJob process", attributes: { "code.namespace" => "MyJob", "messaging.system" => "sidekiq" }, end_ns: 5_000_000),
+      MockSpan.new(kind: :client, parent_span_id: "abc", attributes: { "db.system" => "postgresql", "db.sql.table" => "users", "db.operation" => "SELECT" }, end_ns: 5_000_000),
+      MockSpan.new(kind: :client, parent_span_id: "abc", attributes: { "http.method" => "GET", "http.host" => "api.example.com", "http.status_code" => 200 }, end_ns: 5_000_000),
+      MockSpan.new(kind: :internal, parent_span_id: "abc", name: "cache_read.active_support", attributes: { "hit" => true, "store" => "redis" }, end_ns: 5_000_000),
+      MockSpan.new(kind: :internal, parent_span_id: "abc", name: "render_template.action_view", attributes: { "identifier" => "app/views/users/show.html.erb" }, end_ns: 5_000_000)
+    ].each { |span| @processor.on_end(span) }
+
+    drained = @storage.drain
+    assert_equal %w[cache db http job view web], drained.keys.map(&:namespace).sort
+    drained.each do |key, values|
+      if %w[web job].include?(key.namespace)
+        assert_equal [0, 0, 1], values[:latency_buckets], key.namespace
+        assert_equal 5, values[:max_ms], key.namespace
+      else
+        refute values.key?(:latency_buckets), key.namespace
+        refute values.key?(:max_ms), key.namespace
+      end
+    end
+  end
+
   def test_server_span_with_remote_parent_creates_web_metric
     # Server spans may have a remote parent from distributed trace propagation
     # (e.g., traceparent header). They still represent the web request handled
@@ -1507,13 +1553,13 @@ class MetricSpanProcessorTest < Minitest::Test
     @processor.on_end(failed_job_span("GoodJob::ActiveJobExtensions::Concurrency::ConcurrencyExceededError"))
     @processor.on_end(failed_job_span("GoodJob::ActiveJobExtensions::Concurrency::ThrottleExceededError"))
 
-    assert_equal({ count: 2, sum_ms: 100, error_count: 0, slow_count: 0 }, @storage.drain.values.first)
+    assert_equal({ count: 2, sum_ms: 100, error_count: 0, slow_count: 0, latency_buckets: [0, 0, 0, 0, 0, 2], max_ms: 50 }, @storage.drain.values.first)
   end
 
   def test_exception_not_ignored_still_counts_as_error
     @processor.on_end(failed_job_span("RuntimeError"))
 
-    assert_equal({ count: 1, sum_ms: 50, error_count: 1, slow_count: 0 }, @storage.drain.values.first)
+    assert_equal({ count: 1, sum_ms: 50, error_count: 1, slow_count: 0, latency_buckets: [0, 0, 0, 0, 0, 1], max_ms: 50 }, @storage.drain.values.first)
   end
 
   def test_error_status_without_exception_event_still_counts_as_error
@@ -1530,7 +1576,7 @@ class MetricSpanProcessorTest < Minitest::Test
     span.events.clear
     @processor.on_end(span)
 
-    assert_equal({ count: 1, sum_ms: 50, error_count: 0, slow_count: 0 }, @storage.drain.values.first)
+    assert_equal({ count: 1, sum_ms: 50, error_count: 0, slow_count: 0, latency_buckets: [0, 0, 0, 0, 0, 1], max_ms: 50 }, @storage.drain.values.first)
   end
 
   def test_custom_ignore_errors_match_the_class_and_its_subclasses
@@ -1541,7 +1587,7 @@ class MetricSpanProcessorTest < Minitest::Test
     processor.on_end(failed_job_span("GoodJob::ActiveJobExtensions::Concurrency::ThrottleExceededError"))
     processor.on_end(failed_job_span("ArgumentError"))
 
-    assert_equal({ count: 4, sum_ms: 200, error_count: 1, slow_count: 0 }, @storage.drain.values.first)
+    assert_equal({ count: 4, sum_ms: 200, error_count: 1, slow_count: 0, latency_buckets: [0, 0, 0, 0, 0, 4], max_ms: 50 }, @storage.drain.values.first)
   end
 
   def test_ignore_errors_match_unloadable_classes_by_exact_name

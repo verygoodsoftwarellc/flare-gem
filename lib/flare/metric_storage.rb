@@ -14,14 +14,13 @@ module Flare
 
     def increment(key, duration_ms:, error: false, slow: false)
       detect_forking
-      counter = @storage.compute_if_absent(key) { MetricCounter.new }
-      counter.increment(duration_ms: duration_ms, error: error, slow: slow)
+      counter_for(key).increment(duration_ms: duration_ms, error: error, slow: slow)
     end
 
-    def add(key, count:, sum_ms:, error_count: 0, slow_count: 0)
+    def add(key, count:, sum_ms:, error_count: 0, slow_count: 0, latency_buckets: nil, max_ms: nil)
       detect_forking
-      counter = @storage.compute_if_absent(key) { MetricCounter.new }
-      counter.add(count: count, sum_ms: sum_ms, error_count: error_count, slow_count: slow_count)
+      counter_for(key).add(count: count, sum_ms: sum_ms, error_count: error_count, slow_count: slow_count,
+                           latency_buckets: latency_buckets, max_ms: max_ms)
     end
 
     # Atomically retrieves and clears all metrics.
@@ -62,6 +61,13 @@ module Flare
 
     def detect_forking
       after_fork
+    end
+
+    # Web and job counters also count latency buckets.
+    def counter_for(key)
+      @storage.compute_if_absent(key) do
+        MetricCounter.new(latency: MetricCounter::LATENCY_NAMESPACES.include?(key.namespace))
+      end
     end
   end
 end

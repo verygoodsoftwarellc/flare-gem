@@ -101,7 +101,7 @@ module Flare
 
     def build_body(drained, request_id)
       metrics = drained.map do |key, values|
-        {
+        metric = {
           bucket: format_time(key.bucket),
           namespace: key.namespace,
           service: key.service,
@@ -112,6 +112,12 @@ module Flare
           error_count: values[:error_count],
           slow_count: values.fetch(:slow_count, 0)
         }
+        # Web and job only, and already adding up to count (MetricCounter#to_h).
+        if values[:latency_buckets]
+          metric[:latency_buckets] = values[:latency_buckets]
+          metric[:max_ms] = values[:max_ms]
+        end
+        metric
       end
 
       payload = {
