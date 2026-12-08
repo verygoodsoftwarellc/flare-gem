@@ -105,38 +105,19 @@ class MetricCounterTest < Minitest::Test
   def test_counter_without_latency_sends_no_buckets
     counter = Flare::MetricCounter.new
     counter.increment(duration_ms: 5)
-    counter.add(count: 1, sum_ms: 5, latency_buckets: [0, 0, 1], max_ms: 5)
 
-    assert_equal({ count: 2, sum_ms: 10, error_count: 0, slow_count: 0 }, counter.to_h)
+    assert_equal({ count: 1, sum_ms: 5, error_count: 0, slow_count: 0 }, counter.to_h)
   end
 
-  def test_add_merges_latency_buckets_and_max
+  # A count added without buckets would make the payload's buckets disagree
+  # with its count, so the buckets go.
+  def test_add_to_a_latency_counter_keeps_the_count_and_drops_the_buckets
     counter = Flare::MetricCounter.new(latency: true)
     counter.increment(duration_ms: 3)
-    counter.add(count: 3, sum_ms: 900, error_count: 1, slow_count: 1, latency_buckets: [1, 0, 0, 0, 0, 0, 0, 0, 2], max_ms: 450)
+    counter.add(count: 2, sum_ms: 20)
 
-    assert_equal({ count: 4, sum_ms: 903, error_count: 1, slow_count: 1, latency_buckets: [1, 0, 1, 0, 0, 0, 0, 0, 2], max_ms: 450 }, counter.to_h)
-  end
-
-  def test_add_keeps_the_higher_max
-    counter = Flare::MetricCounter.new(latency: true)
-    counter.increment(duration_ms: 800)
-    counter.add(count: 1, sum_ms: 4, latency_buckets: [0, 0, 1], max_ms: 4)
-
-    assert_equal 800, counter.to_h[:max_ms]
-  end
-
-  # A count with no buckets, or buckets that don't add up to it, would make
-  # the payload's buckets disagree with its count, so the buckets go.
-  def test_add_without_matching_buckets_keeps_the_count_and_drops_the_buckets
-    [nil, [1], [0, 0, 5], Array.new(18, 0).tap { |b| b[0] = 2 }].each do |buckets|
-      counter = Flare::MetricCounter.new(latency: true)
-      counter.increment(duration_ms: 3)
-      counter.add(count: 2, sum_ms: 20, latency_buckets: buckets, max_ms: 10)
-
-      assert_equal({ count: 3, sum_ms: 23, error_count: 0, slow_count: 0 }, counter.to_h, buckets.inspect)
-      assert_equal 3, counter.count
-    end
+    assert_equal({ count: 3, sum_ms: 23, error_count: 0, slow_count: 0 }, counter.to_h)
+    assert_equal 3, counter.count
   end
 
   def test_latency_thread_safety

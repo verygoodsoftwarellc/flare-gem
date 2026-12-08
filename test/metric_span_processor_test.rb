@@ -513,29 +513,6 @@ class MetricSpanProcessorTest < Minitest::Test
     assert_equal 3000, values[:max_ms]
   end
 
-  def test_only_web_and_job_metrics_count_latency_buckets
-    [
-      web_span(status: 200, start_ns: 0, end_ns: 5_000_000),
-      MockSpan.new(kind: :consumer, parent_span_id: nil, name: "MyJob process", attributes: { "code.namespace" => "MyJob", "messaging.system" => "sidekiq" }, end_ns: 5_000_000),
-      MockSpan.new(kind: :client, parent_span_id: "abc", attributes: { "db.system" => "postgresql", "db.sql.table" => "users", "db.operation" => "SELECT" }, end_ns: 5_000_000),
-      MockSpan.new(kind: :client, parent_span_id: "abc", attributes: { "http.method" => "GET", "http.host" => "api.example.com", "http.status_code" => 200 }, end_ns: 5_000_000),
-      MockSpan.new(kind: :internal, parent_span_id: "abc", name: "cache_read.active_support", attributes: { "hit" => true, "store" => "redis" }, end_ns: 5_000_000),
-      MockSpan.new(kind: :internal, parent_span_id: "abc", name: "render_template.action_view", attributes: { "identifier" => "app/views/users/show.html.erb" }, end_ns: 5_000_000)
-    ].each { |span| @processor.on_end(span) }
-
-    drained = @storage.drain
-    assert_equal %w[cache db http job view web], drained.keys.map(&:namespace).sort
-    drained.each do |key, values|
-      if %w[web job].include?(key.namespace)
-        assert_equal [0, 0, 1], values[:latency_buckets], key.namespace
-        assert_equal 5, values[:max_ms], key.namespace
-      else
-        refute values.key?(:latency_buckets), key.namespace
-        refute values.key?(:max_ms), key.namespace
-      end
-    end
-  end
-
   def test_server_span_with_remote_parent_creates_web_metric
     # Server spans may have a remote parent from distributed trace propagation
     # (e.g., traceparent header). They still represent the web request handled

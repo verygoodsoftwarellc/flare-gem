@@ -90,18 +90,6 @@ class MetricStorageTest < Minitest::Test
     end
   end
 
-  def test_drained_metrics_add_back_with_their_latency
-    key = create_key("web", "rails", "UsersController", "show")
-    @storage.increment(key, duration_ms: 2)
-    @storage.increment(key, duration_ms: 700, slow: true)
-    drained = @storage.drain[key]
-
-    @storage.increment(key, duration_ms: 0, error: true)
-    @storage.add(key, **drained)
-
-    assert_equal({ count: 3, sum_ms: 702, error_count: 1, slow_count: 1, latency_buckets: [1, 1, 0, 0, 0, 0, 0, 0, 0, 1], max_ms: 700 }, @storage.drain[key])
-  end
-
   def test_adding_a_web_count_without_buckets_sends_the_count_without_buckets
     key = create_key("web", "rails", "UsersController", "show")
     @storage.increment(key, duration_ms: 10)

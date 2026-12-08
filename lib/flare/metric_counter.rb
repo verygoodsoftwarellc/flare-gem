@@ -33,17 +33,20 @@ module Flare
       @slow_count = Concurrent::AtomicFixnum.new(0)
       return unless latency
 
-      @latency_buckets = Array.new(LATENCY_BUCKETS) { Concurrent::AtomicFixnum.new(0) }
-      @max_ms = Concurrent::AtomicFixnum.new(0)
+      # One lock for the buckets and max, so to_h reads them together.
+      @latency_lock = Mutex.new
+      @latency_buckets = Array.new(LATENCY_BUCKETS, 0)
+      @max_ms = 0
     end
 
     def increment(duration_ms:, error: false, slow: false)
       duration_ms = duration_ms.to_i
       if @latency_buckets
-        # Max before the bucket, and to_h reads them the other way round, so
-        # max_ms is never below a request the buckets count.
-        update_max(duration_ms)
-        @latency_buckets[self.class.latency_bucket(duration_ms)].increment
+        bucket = self.class.latency_bucket(duration_ms)
+        @latency_lock.synchronize do
+          @latency_buckets[bucket] += 1
+          @max_ms = duration_ms if duration_ms > @max_ms
+        end
       else
         @count.increment
       end
@@ -52,24 +55,15 @@ module Flare
       @slow_count.increment if slow
     end
 
-    # Takes what to_h returns, so a drained metric can be added back. Buckets
-    # are kept only when they add up to count. A count without them has no
-    # latency breakdown, and this counter then sends none.
-    def add(count:, sum_ms:, error_count: 0, slow_count: 0, latency_buckets: nil, max_ms: nil)
-      count = count.to_i
-      if @latency_buckets && latency_buckets && latency_buckets.size <= LATENCY_BUCKETS && latency_buckets.sum == count
-        update_max(max_ms.to_i)
-        latency_buckets.each_with_index { |n, i| @latency_buckets[i].increment(n) }
-      else
-        @count.increment(count)
-      end
+    def add(count:, sum_ms:, error_count: 0, slow_count: 0)
+      @count.increment(count.to_i)
       @sum_ms.increment(sum_ms.to_i)
       @error_count.increment(error_count.to_i)
       @slow_count.increment(slow_count.to_i)
     end
 
     def count
-      @latency_buckets ? @count.value + @latency_buckets.sum(&:value) : @count.value
+      to_h[:count]
     end
 
     def sum_ms
@@ -88,7 +82,7 @@ module Flare
     # count. It and max_ms are left out for counters without latency, with
     # nothing counted, or with counts added without buckets.
     def to_h
-      buckets = @latency_buckets&.map(&:value)
+      buckets, max_ms = @latency_lock.synchronize { [@latency_buckets.dup, @max_ms] } if @latency_buckets
       unbucketed = @count.value
       hash = {
         count: buckets ? unbucketed + buckets.sum : unbucketed,
@@ -99,15 +93,9 @@ module Flare
 
       if buckets && unbucketed.zero? && (last = buckets.rindex(&:positive?))
         hash[:latency_buckets] = buckets[0..last]
-        hash[:max_ms] = @max_ms.value
+        hash[:max_ms] = max_ms
       end
       hash
-    end
-
-    private
-
-    def update_max(duration_ms)
-      @max_ms.update { |max| duration_ms > max ? duration_ms : max } if duration_ms > @max_ms.value
     end
   end
 end

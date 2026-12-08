@@ -17,10 +17,9 @@ module Flare
       counter_for(key).increment(duration_ms: duration_ms, error: error, slow: slow)
     end
 
-    def add(key, count:, sum_ms:, error_count: 0, slow_count: 0, latency_buckets: nil, max_ms: nil)
+    def add(key, count:, sum_ms:, error_count: 0, slow_count: 0)
       detect_forking
-      counter_for(key).add(count: count, sum_ms: sum_ms, error_count: error_count, slow_count: slow_count,
-                           latency_buckets: latency_buckets, max_ms: max_ms)
+      counter_for(key).add(count: count, sum_ms: sum_ms, error_count: error_count, slow_count: slow_count)
     end
 
     # Atomically retrieves and clears all metrics.
