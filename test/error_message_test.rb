@@ -188,6 +188,15 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "undefined method ? for nil", Flare::ErrorMessage.from(error, :strict)
   end
 
+  def test_the_word_cut_by_the_cap_is_dropped
+    message = "#{"x " * 2_045}jane.doe@example.com tail"
+    %i[filtered strict].each do |mode|
+      cleaned = clean(message, mode)
+      refute_includes cleaned, "jane"
+      assert cleaned.end_with?(" ...")
+    end
+  end
+
   def test_long_messages_are_cut
     %i[filtered strict].each do |mode|
       assert_operator clean("x " * 10_000, mode).bytesize, :<=, Flare::ErrorMessage::MAX_BYTES + 4

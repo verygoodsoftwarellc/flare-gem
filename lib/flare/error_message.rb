@@ -150,7 +150,9 @@ module Flare
     # Capped, with inspect output cut down to its class.
     def prepared(message)
       text = UTF8.scrub(message.to_s)
-      text = "#{text.byteslice(0, MAX_BYTES).scrub("")}#{SqlMask::TRUNCATED}" if text.bytesize > MAX_BYTES
+      # The word the cap cuts through goes too, since half an email or card
+      # number no longer looks like one.
+      text = "#{text.byteslice(0, MAX_BYTES).scrub("").sub(/\S*\z/, "")}#{SqlMask::TRUNCATED}" if text.bytesize > MAX_BYTES
       text = text.delete(INSPECT_OPEN + INSPECT_CLOSE)
       loop do
         collapsed = text.gsub(INNER_INSPECT) { "#{INSPECT_OPEN}#{$1 || MASK}#{INSPECT_CLOSE}" }
@@ -170,9 +172,12 @@ module Flare
     def card?(found)
       groups = found.split(/[ -]/)
       (0...groups.size).any? do |first|
-        (first...groups.size).any? do |last|
-          digits = groups[first..last].join
-          digits.length.between?(13, 19) && luhn?(digits)
+        digits = +""
+        groups[first..].any? do |group|
+          digits << group
+          break false if digits.length > 19
+
+          digits.length >= 13 && luhn?(digits)
         end
       end
     end
