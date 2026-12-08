@@ -72,8 +72,8 @@ module Flare
       (?<url>(?<!\w)(?:(?<![.+\-])[a-z][a-z0-9+.-]*+:)?//[^\s'"<>]*+(?:['"](?>[^\s<>@]{0,256})@[^\s<>]*+)?)
       |(?<auth>(?<!\w)(?:bearer\s+\S++|basic\s+[A-Za-z0-9+/=]{8,}))
       |(?:
-        (?<!\\)\\*+(?<quote>["'])(?<quoted_key>[\w.\-\[\]%]++)\\*+\k<quote>\]?
-        |(?<![\w.\-\[\]%])(?<key>[\w.\-\[\]%]++)
+        (?<!\\)\\*+(?<quote>["'])(?<quoted_key>(?=[\[\]]*+[\w.\-%])[\w.\-\[\]%]++)\\*+\k<quote>\]?
+        |(?<![\w.\-\[\]%])(?<key>(?=[\[\]]*+[\w.\-%])[\w.\-\[\]%]++)
       )\s*+(?:=>|=|:)\s*+
     }xi
     # A value longer than this is masked rather than judged on part of it.
@@ -233,14 +233,12 @@ module Flare
     # user[password]=x is checked as nested params, so filters written as
     # "user.password" apply to it too.
     def param_kept?(key, value)
-      path = key.split(/[\[\]]+/).reject(&:empty?)
-      # A key that's only brackets, like the "[" in "handlers: [:raw", has no
-      # name to nest, so it's checked as it is.
-      if !key.include?("[") || path.empty?
+      unless key.include?("[")
         result = @parameter_filter.filter_param(key, value)
         return result.equal?(value) || result == value
       end
 
+      path = key.split(/[\[\]]+/).reject(&:empty?)
       nested = path.reverse.inject(value) { |inner, part| { part => inner } }
       @parameter_filter.filter(nested) == nested
     end

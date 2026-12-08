@@ -114,6 +114,7 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "PG::StringDataRightTruncation: ERROR:", strict("PG::StringDataRightTruncation: ERROR:")
     assert_equal "Connection reset by peer - SSL_connect", strict("Connection reset by peer - SSL_connect")
     assert_equal "undefined method ? for nil", strict("undefined method 'full_name' for nil")
+    assert_equal "wrong value ? for bar", strict("wrong value `foo' for bar")
   end
 
   # either mode
@@ -122,6 +123,8 @@ class ErrorMessageTest < Minitest::Test
     %i[filtered strict].each do |mode|
       assert_equal "Net::ReadTimeout with #<TCPSocket>", clean("Net::ReadTimeout with #<TCPSocket:0x0000000122d96f48>", mode)
       assert_equal "bad #<User> here", clean(%(bad #<User id: 1, name: "Jane Smith"> here), mode)
+      assert_equal "bad #<User> here", clean(%(bad #<User name: "a>b", email: "jane@example.com"> here), mode)
+      assert_equal "cut #<User>", clean(%(cut #<User name: "Jane Smith", email: "jane@exa), mode)
     end
   end
 
@@ -146,10 +149,15 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "undefined method ? for nil", Flare::ErrorMessage.from(error, :strict)
   end
 
-  def test_from_treats_unknown_modes_as_strict_and_accepts_strings
+  def test_from_treats_anything_but_filtered_as_strict
     error = RuntimeError.new("HTTP 502")
     assert_equal "HTTP ?", Flare::ErrorMessage.from(error, :nonsense)
-    assert_equal "HTTP 502", Flare::ErrorMessage.from(error, "filtered")
+    assert_equal "HTTP 502", Flare::ErrorMessage.from(error, :filtered)
+  end
+
+  def test_from_masks_a_name_that_looks_like_a_secret
+    error = NoMethodError.new("undefined method 'sk_live_51H8abcXYZ123456' for nil", :sk_live_51H8abcXYZ123456)
+    assert_equal "undefined method ? for nil", Flare::ErrorMessage.from(error, :strict)
   end
 
   def test_long_messages_are_cut

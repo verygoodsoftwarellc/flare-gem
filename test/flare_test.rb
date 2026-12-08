@@ -17,6 +17,16 @@ class TestFlare < Minitest::Test
     assert_equal 10_000, config.max_spans
   end
 
+  def test_error_messages_default_to_filtered_and_take_only_known_modes
+    config = Flare::Configuration.new
+    assert_equal :filtered, config.error_messages
+
+    config.error_messages = "strict"
+    assert_equal :strict, config.error_messages
+    assert_raises(ArgumentError) { config.error_messages = :filterd }
+    assert_equal :strict, config.error_messages
+  end
+
   def test_default_url_is_the_ingest_service
     previous = ENV.delete("FLARE_URL")
     assert_equal "https://ingest.flare.am", Flare::Configuration.new.url

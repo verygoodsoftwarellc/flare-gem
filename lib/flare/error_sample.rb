@@ -18,7 +18,7 @@ module Flare
     MAX_PARAM_NAMES = 100
     MAX_NAME_BYTES = 200
     MAX_SHOWN_SIZE = 20
-    MASK = "?"
+    MASK = ErrorMessage::MASK
 
     # Param keys are usually identifiers. Anything else, or an identifier
     # that's really an id or digest, may be data.
@@ -96,7 +96,7 @@ module Flare
 
     def build(exception:, class_name:, fingerprint:, frames:, handled:, operation:, occurred_at:,
               revision: nil, host: nil, hex_trace_id: nil, route: nil, params: [], param_types: {},
-              source: nil, messages: :filtered)
+              source: nil, messages:)
       sample = {
         schema_version: 1,
         fingerprint: fingerprint,

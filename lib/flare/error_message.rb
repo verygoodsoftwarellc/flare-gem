@@ -22,14 +22,14 @@ module Flare
   # method's name) and masks every other token, so no value goes out.
   module ErrorMessage
     MAX_BYTES = 4_096
-    MASK = "?"
+    MASK = SqlMask::PLACEHOLDER
     FILTERED = ExportFilter::FILTERED
-    MODES = %i[filtered strict].freeze
 
     # An object's inspect output holds its data, so only its class is kept in
-    # either mode: #<TCPSocket:0x0001> -> #<TCPSocket>.
+    # either mode: #<TCPSocket:0x0001> -> #<TCPSocket>. A ">" inside a quoted
+    # value doesn't end it, and one that never closes runs to the end.
     CONSTANT = /(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*/
-    INSPECT = /#<(#{CONSTANT})[^>]*>/
+    INSPECT = /#<(#{CONSTANT})(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|[^>])*+(?:>|\z)/m
 
     # A quote right after a letter is an apostrophe ("Couldn't"). One that
     # never closes (or was cut off) runs to the end; a lone backslash at the
@@ -51,9 +51,12 @@ module Flare
     # A parenthesized value runs to the last ")" in the message (the value can
     # hold one or span lines), or to the end.
     ASSIGNED = /(?<==)[ \t]*(?:#{QUOTED}[^\s,;)\]}]*|\((?m:.*)\)|\((?m:.*)|[^\s,;)\]}]+)/
-    QUOTED_OR_ASSIGNED = /#{ASSIGNED}|#{QUOTED}/
+    QUOTED_OR_ASSIGNED = /#{ASSIGNED}|#{LEGACY_QUOTED}|#{QUOTED}/
+    ANY_QUOTED = /#{LEGACY_QUOTED}|#{QUOTED}/
+    KEPT_WORDS = [PLAIN_WORD, CONSTANT_PATH, SYMBOL, KEPT_INSPECT, PUNCTUATION].freeze
     # The name NameError and NoMethodError give, when it reads as code.
     CODE_NAME = /\A(?:[A-Za-z_]\w*[?!=]?|#{CONSTANT})\z/
+    MAX_CODE_NAME = 100
 
     # Filtered: Postgres puts a row's values in parentheses
     # ("Key (email)=(...)", "Failing row contains (...)"), and in the query
@@ -62,7 +65,7 @@ module Flare
     SQL_LINE = /^(LINE \d+: )(.*)$/
     JWT = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/
     SECRET_PREFIX = /(?<![\w-])(?:(?:sk|pk|rk)_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|AKIA|ASIA)[\w-]{8,}/
-    EMAIL = /[\w.+%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/
+    EMAIL = /(?<![\w.+%-])[\w.+%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/
     SSN = /(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])/
     PHONE = /(?<![\w+])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}(?![\w-])|(?<![\w+])\+\d{10,15}(?!\w)/
     CARD = /(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])/
@@ -77,11 +80,11 @@ module Flare
 
     module_function
 
-    # The message of an exception, cleaned the way mode says. An unknown mode
-    # is treated as :strict.
+    # The message of an exception, cleaned the way mode says. Anything but
+    # :filtered is treated as :strict.
     def from(exception, mode)
       message = exception.message
-      return filtered(message) if mode.to_s == "filtered"
+      return filtered(message) if mode == :filtered
 
       name = code_name(exception)
       quoted = name && ["'#{name}'", "`#{name}'"].find { |candidate| message.include?(candidate) }
@@ -92,7 +95,7 @@ module Flare
     end
 
     def filtered(message)
-      text = capped(message).gsub(INSPECT, '#<\1>').gsub(ROW_VALUES, FILTERED)
+      text = prepared(message).gsub(ROW_VALUES, FILTERED)
       text = text.gsub(SQL_LINE) { "#{$1}#{SqlMask.mask($2)}" }
       text = ExportFilter.current.name(text)
       text = text.gsub(JWT, FILTERED).gsub(SECRET_PREFIX, FILTERED).gsub(EMAIL, FILTERED)
@@ -100,12 +103,11 @@ module Flare
       text = text.gsub(CARD) { |found| luhn?(found.delete(" -")) ? FILTERED : found }
       text = text.gsub(IPV4) { |found| public_ip?(found) ? FILTERED : found }
       text = text.gsub(WORD_LIKE) { |found| token?(found) ? FILTERED : found }
-      text.gsub(/#{LEGACY_QUOTED}|#{QUOTED}/) { |found| found.match?(/\s/) ? FILTERED : found }
+      text.gsub(ANY_QUOTED) { |found| found.match?(/\s/) ? FILTERED : found }
     end
 
     def strict(message)
-      text = capped(message).gsub(INSPECT, '#<\1>')
-      text.gsub(QUOTED_OR_ASSIGNED, MASK).gsub(/\S+/) do |token|
+      prepared(message).gsub(QUOTED_OR_ASSIGNED, MASK).gsub(/\S+/) do |token|
         token.split(/(=)/).map { |part| part == "=" ? part : strict_word(part) }.join
       end
     end
@@ -116,44 +118,37 @@ module Flare
       rest = word.delete_prefix(lead)
       trail = rest[TRAILING]
       core = rest.delete_suffix(trail)
-      return word if core.empty? || core == MASK || kept_word?(core)
+      return word if core.empty? || core == MASK || KEPT_WORDS.any? { |pattern| core.match?(pattern) }
 
       "#{lead}#{MASK}#{trail}"
-    end
-
-    def kept_word?(core)
-      [PLAIN_WORD, CONSTANT_PATH, SYMBOL, KEPT_INSPECT, PUNCTUATION].any? { |pattern| core.match?(pattern) }
     end
 
     def code_name(exception)
       return unless exception.is_a?(NameError)
 
+      # A name can come from input (send(params[:x])), so one that looks like
+      # a secret is masked like any other value.
       name = exception.name.to_s
-      name if name.match?(CODE_NAME)
+      name if name.length <= MAX_CODE_NAME && name.match?(CODE_NAME) && !name.match?(SECRET_PREFIX) && !token?(name)
     rescue StandardError
       nil
     end
 
-    def capped(message)
+    # Capped, with inspect output cut down to its class.
+    def prepared(message)
       text = UTF8.scrub(message.to_s)
-      return text if text.bytesize <= MAX_BYTES
-
-      "#{text.byteslice(0, MAX_BYTES).scrub("")} ..."
+      text = "#{text.byteslice(0, MAX_BYTES).scrub("")}#{SqlMask::TRUNCATED}" if text.bytesize > MAX_BYTES
+      text.gsub(INSPECT, '#<\1>')
     end
 
-    def luhn?(digits)
-      sum = digits.reverse.each_char.with_index.sum do |char, index|
-        digit = char.to_i
-        next digit if index.even?
+    LUHN_DOUBLED = [0, 2, 4, 6, 8, 1, 3, 5, 7, 9].freeze
 
-        digit * 2 > 9 ? digit * 2 - 9 : digit * 2
-      end
+    def luhn?(digits)
+      sum = digits.reverse.each_char.with_index.sum { |char, index| index.even? ? char.to_i : LUHN_DOUBLED[char.to_i] }
       (sum % 10).zero?
     end
 
     def public_ip?(text)
-      return false unless text.split(".").all? { |part| part.to_i <= 255 }
-
       address = IPAddr.new(text)
       !(address.private? || address.loopback? || address.link_local?)
     rescue IPAddr::Error
@@ -166,8 +161,7 @@ module Flare
       word.scan(RUN).any? do |run|
         next false unless run.match?(/\d/) && run.match?(/[A-Za-z]/)
 
-        kinds = run.each_char.map { |char| char.match?(/\d/) ? 0 : (char.match?(/[A-Z]/) ? 1 : 2) }
-        changes = kinds.each_cons(2).count { |a, b| a != b }
+        changes = run.scan(/\d+|[A-Z]+|[a-z]+/).size - 1
         changes >= (run.length - 1) * TOKEN_CHANGES
       end
     end
