@@ -89,6 +89,20 @@ class MetricCounterTest < Minitest::Test
     assert_equal 602_008, hash[:sum_ms]
   end
 
+  # The Worker rejects a whole flush when any sum_ms is negative.
+  def test_negative_durations_count_as_zero
+    counter = Flare::MetricCounter.new
+    counter.increment(duration_ms: -5)
+
+    assert_equal({ count: 1, sum_ms: 0, error_count: 0, slow_count: 0 }, counter.to_h)
+
+    latency = Flare::MetricCounter.new(latency: true)
+    latency.increment(duration_ms: -5)
+    latency.increment(duration_ms: 3)
+
+    assert_equal({ count: 2, sum_ms: 3, error_count: 0, slow_count: 0, latency_buckets: [1, 0, 1], max_ms: 3 }, latency.to_h)
+  end
+
   def test_latency_buckets_drop_trailing_empty_buckets
     counter = Flare::MetricCounter.new(latency: true)
     counter.increment(duration_ms: 1)

@@ -40,7 +40,9 @@ module Flare
     end
 
     def increment(duration_ms:, error: false, slow: false)
-      duration_ms = duration_ms.to_i
+      # A span that ends before it starts would make sum_ms negative, and the
+      # Worker rejects the whole flush over one negative sum.
+      duration_ms = [duration_ms.to_i, 0].max
       if @latency_buckets
         bucket = self.class.latency_bucket(duration_ms)
         @latency_lock.synchronize do
