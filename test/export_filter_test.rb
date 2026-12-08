@@ -31,6 +31,12 @@ class ExportFilterTest < Minitest::Test
     end
   end
 
+  def test_free_text_with_a_bracket_before_a_colon_is_kept
+    text = "handlers: [:raw, :erb], variants: [], []: x"
+    assert_equal text, @filter.name(text)
+    assert_equal "user[password]: #{FILTERED}", @filter.name("user[password]: hunter2")
+  end
+
   def test_a_quoted_password_in_a_url_in_free_text
     [
       "https://u:'hunter2'@x.test/a", %q(https://u:"hunter2"@x.test/a), "https://'hunter2'@x.test/a",

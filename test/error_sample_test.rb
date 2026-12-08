@@ -8,30 +8,6 @@ require "flare/error_sample"
 class ErrorSampleTest < Minitest::Test
   Frame = Flare::ErrorFingerprint::Frame
 
-  def test_scrub_message_masks_values
-    assert_equal "Couldn't find User with ?=?", Flare::ErrorSample.scrub_message("Couldn't find User with 'id'=123")
-    assert_equal "no account for ?", Flare::ErrorSample.scrub_message("no account for jane.doe+x@example.com")
-    assert_equal "token ? expired at ?", Flare::ErrorSample.scrub_message(%(token "abc def" expired at 1700000000))
-    assert_equal "upload ? missing", Flare::ErrorSample.scrub_message("upload 550e8400-e29b-41d4-a716-446655440000 missing")
-    assert_equal "digest ? bad", Flare::ErrorSample.scrub_message("digest 9f86d081884c7d65 bad")
-  end
-
-  def test_scrub_message_masks_unterminated_and_assigned_values
-    assert_equal "bad value ?", Flare::ErrorSample.scrub_message("bad value 'hunter2 and more")
-    assert_equal "Key (email)=? already exists.", Flare::ErrorSample.scrub_message("Key (email)=(jane smith) already exists.")
-    assert_equal "login failed token=? for user", Flare::ErrorSample.scrub_message("login failed token=abcXYZ for user")
-
-    assert_equal "bad value ?", Flare::ErrorSample.scrub_message("bad value 'hunter2\\")
-    assert_equal "Key (a, b)=? already exists.", Flare::ErrorSample.scrub_message("Key (a, b)=(1, x) y) already exists.")
-    assert_equal "password =? rejected", Flare::ErrorSample.scrub_message("password = hunter2 rejected")
-    assert_equal "password =? rejected", Flare::ErrorSample.scrub_message(%(password = "hunter two" rejected))
-    assert_equal "token=? rejected", Flare::ErrorSample.scrub_message(%(token="abc"def rejected))
-    assert_equal "Key (a)=? already exists.", Flare::ErrorSample.scrub_message("Key (a)=(first line\nsecret) already exists.")
-    assert_equal "Key (a)=?", Flare::ErrorSample.scrub_message("Key (a)=(first line\nsecret")
-
-    cut = Flare::ErrorSample.scrub_message("#{"x" * 4_000} 'secret #{"y" * 200}' tail")
-    refute_includes cut, "y"
-  end
 
   def test_param_shapes_mask_keys_that_are_not_identifiers
     names, = Flare::ErrorSample.param_shapes(
@@ -41,28 +17,7 @@ class ErrorSampleTest < Minitest::Test
     assert_equal ["?", "?", "?", "user[?]", "user[ok_key]"], names
   end
 
-  def test_scrub_message_keeps_only_plain_words
-    assert_equal "Validation failed: Email has already been taken",
-                 Flare::ErrorSample.scrub_message("Validation failed: Email has already been taken")
-    assert_equal "nil? called on (thing), don't retry!", Flare::ErrorSample.scrub_message("nil? called on (thing), don't retry!")
-    assert_equal "charge failed for card ? owned by ? via ?=?",
-                 Flare::ErrorSample.scrub_message("charge failed for card 4242424242424242 owned by bob@example.com via https://x.test/a?b=c")
-    assert_equal "file ? missing for ?", Flare::ErrorSample.scrub_message("file /tmp/report-7.csv missing for v2")
-    assert_equal "line one\n? two", Flare::ErrorSample.scrub_message("line one\nacct#9 two")
-  end
 
-  def test_scrub_message_masks_quoted_method_and_constant_names_too
-    assert_equal "undefined method ? for nil", Flare::ErrorSample.scrub_message("undefined method 'full_name' for nil")
-    # Ruby < 3.4 opens with a backtick that never closes, so the rest goes too.
-    assert_equal "undefined method ?", Flare::ErrorSample.scrub_message("undefined method `full_name' for nil:NilClass")
-    assert_equal "undefined method ? for ?", Flare::ErrorSample.scrub_message("undefined method 'full_name' for nil:NilClass")
-    assert_equal "uninitialized constant ?", Flare::ErrorSample.scrub_message("uninitialized constant Foo::Bar")
-  end
-
-  def test_scrub_message_cuts_long_messages
-    message = Flare::ErrorSample.scrub_message("x" * 10_000)
-    assert_operator message.bytesize, :<=, Flare::ErrorSample::MAX_MESSAGE_BYTES + 4
-  end
 
   def test_trim_frames_keeps_every_app_frame_and_cuts_gem_frames_from_the_middle
     frames = Array.new(300) { |i| Frame.new(file: "f#{i}.rb", line: i, method: "m", app: (i % 10).zero?) }
@@ -150,7 +105,7 @@ class ErrorSampleTest < Minitest::Test
 
     assert_equal "abcdefabcdefabcd", sample["fingerprint"]
     assert_equal "RuntimeError", sample["class"]
-    assert_equal "Couldn't find User with ?=?", sample["message"]
+    assert_equal "Couldn't find User with 'id'=123", sample["message"]
     assert_equal false, sample["handled"]
     assert_equal "UsersController#show", sample["operation"]
     assert_equal "sha1", sample["revision"]
@@ -158,6 +113,26 @@ class ErrorSampleTest < Minitest::Test
     assert_equal({ "id" => "string" }, sample["param_types"])
     assert_equal ["app/models/user.rb:save"], sample["frames"]
     assert_equal({ "file" => "app/models/user.rb", "line" => 10, "method" => "save", "app" => true }, sample["backtrace"].first)
+  end
+
+  def test_build_cleans_the_message_and_cause_the_configured_way
+    error = begin
+      begin
+        raise "owner jane@example.com"
+      rescue
+        raise ArgumentError, "Expected 'Subscribe', got 'Jane Smith'"
+      end
+    rescue => e
+      e
+    end
+
+    filtered = JSON.parse(build(exception: error))
+    assert_equal "Expected 'Subscribe', got [FILTERED]", filtered["message"]
+    assert_equal({ "class" => "RuntimeError", "message" => "owner [FILTERED]" }, filtered["cause"])
+
+    strict = JSON.parse(build(exception: error, messages: :strict))
+    assert_equal "Expected ?, got ?", strict["message"]
+    assert_equal "owner ?", strict["cause"]["message"]
   end
 
   def test_build_json_carries_param_types_but_no_values
@@ -205,13 +180,13 @@ class ErrorSampleTest < Minitest::Test
 
   private
 
-  def build(message: "boom", frames: nil, params: ["id"], param_types: { "id" => "string" })
+  def build(message: "boom", frames: nil, params: ["id"], param_types: { "id" => "string" }, exception: nil, messages: :filtered)
     frames ||= [Frame.new(file: "app/models/user.rb", line: 10, method: "save", app: true),
                 Frame.new(file: "rack-3.0.0/lib/rack.rb", line: 1, method: "call", app: false)]
     Flare::ErrorSample.build(
-      exception: RuntimeError.new(message), class_name: "RuntimeError", fingerprint: "abcdefabcdefabcd",
+      exception: exception || RuntimeError.new(message), class_name: "RuntimeError", fingerprint: "abcdefabcdefabcd",
       frames: frames, handled: false, operation: "UsersController#show", occurred_at: Time.utc(2026, 11, 25),
-      revision: "sha1", host: "web-1", params: params, param_types: param_types
+      revision: "sha1", host: "web-1", params: params, param_types: param_types, messages: messages
     )
   end
 end

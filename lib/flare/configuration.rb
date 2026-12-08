@@ -10,6 +10,14 @@ module Flare
     attr_accessor :max_spans
     attr_accessor :ignore_request
     attr_accessor :ignore_errors
+
+    # How error messages are cleaned before a sample leaves the process.
+    # :filtered (default) keeps values like status codes and URLs and takes
+    # out secrets and personal data: logins, tokens, emails, phone and card
+    # numbers, filter_parameters pairs. :strict keeps only plain words and
+    # code. See ErrorMessage.
+    ERROR_MESSAGE_MODES = %i[filtered strict].freeze
+    attr_reader :error_messages
     attr_writer :database_path
 
     # Spans: detailed trace data stored in SQLite (default: development only)
@@ -86,6 +94,7 @@ module Flare
       @database_path = nil
       @ignore_request = ->(request) { false }
       @ignore_errors = DEFAULT_IGNORE_ERRORS.dup
+      @error_messages = :filtered
       @subscribe_patterns = DEFAULT_SUBSCRIBE_PATTERNS.dup
       @debug = ENV["FLARE_DEBUG"] == "1"
       @revision = ENV["FLARE_REVISION"]
@@ -110,6 +119,13 @@ module Flare
     end
 
     # Check if metrics can be submitted (endpoint and API key configured)
+    def error_messages=(mode)
+      mode = mode.to_sym if mode.respond_to?(:to_sym)
+      raise ArgumentError, "error_messages must be one of #{ERROR_MESSAGE_MODES.join(", ")}, got #{mode.inspect}" unless ERROR_MESSAGE_MODES.include?(mode)
+
+      @error_messages = mode
+    end
+
     def metrics_submission_configured?
       !@url.nil? && !@url.empty? &&
         !@key.nil? && !@key.empty?

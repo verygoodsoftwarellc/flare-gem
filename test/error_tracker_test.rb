@@ -216,6 +216,18 @@ class ErrorTrackerTest < Minitest::Test
     assert_equal false, sample["handled"]
   end
 
+  def test_sample_message_is_filtered_by_default_and_strict_when_configured
+    enable
+    @tracker.report(raised("HTTP 502 for jane@example.com"), handled: false, context: { operation: "X#y" })
+    assert_equal "HTTP 502 for [FILTERED]", JSON.parse(waiting(@tracker.sample_request.first)[:json])["message"]
+
+    @configuration.error_messages = :strict
+    @tracker.report(raised_with(ArgumentError), handled: false, context: { operation: "X#y" })
+    sample = JSON.parse(@tracker.instance_variable_get(:@waiting).values.last[:json])
+    assert_equal "ArgumentError", sample["class"]
+    assert_equal "boom", sample["message"]
+  end
+
   def test_sample_param_types_hide_the_shape_of_filtered_params
     enable
     params = { "user" => { "name" => "Jane", "password" => nil, "api_key" => %w[a b c], "age" => 37 } }
