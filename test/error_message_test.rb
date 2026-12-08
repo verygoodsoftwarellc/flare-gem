@@ -205,6 +205,18 @@ class ErrorMessageTest < Minitest::Test
     end
   end
 
+  def test_a_url_login_the_cap_cuts_through_is_dropped
+    message = "#{"x " * 2_040}fetch https://#{"p" * 2_000}@example.com/a failed"
+    cleaned = filtered(message)
+    refute_includes cleaned, "https://p"
+    assert cleaned.end_with?("fetch  ...")
+  end
+
+  def test_deep_inspect_nesting_is_masked
+    message = "#{"#<A x=" * 40}1#{">" * 40} after"
+    assert_equal "#<?>", filtered(message)
+  end
+
   def test_long_messages_are_cut
     %i[filtered strict].each do |mode|
       assert_operator clean("x " * 10_000, mode).bytesize, :<=, Flare::ErrorMessage::MAX_BYTES + 4

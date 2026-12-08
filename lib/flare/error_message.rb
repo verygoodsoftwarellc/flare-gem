@@ -36,6 +36,8 @@ module Flare
     INNER_INSPECT = /#<(?:struct )?(#{CONSTANT})?(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|(?!#<)[^>])*+(?:>|\z)/m
     INSPECT_OPEN = "\u0001"
     INSPECT_CLOSE = "\u0002"
+    # Nesting deeper than this masks the rest of the message.
+    MAX_INSPECT_DEPTH = 16
 
     # A quote right after a letter is an apostrophe ("Couldn't"). One that
     # never closes (or was cut off) runs to the end; a lone backslash at the
@@ -169,7 +171,14 @@ module Flare
       slice = text.byteslice(0, MAX_BYTES + SLACK_BYTES).scrub("")
       tail = slice.byteslice(MAX_BYTES, SLACK_BYTES).scrub("")
       out = yield(collapse_inspect(slice))
-      out = out.byteslice(0, out.bytesize - common_suffix_bytes(out, tail)).scrub("")
+      unchanged = common_suffix_bytes(out, tail)
+      kept = out.byteslice(0, out.bytesize - unchanged).scrub("")
+      # A word that runs on into the unchanged tail was judged on a part
+      # (a URL whose "@" is further on), so it goes.
+      if unchanged.positive? && kept.match?(/\S\z/) && out.byteslice(kept.bytesize, 1).match?(/\S/)
+        kept = kept.byteslice(0, (kept.rindex(/\s/) || -1) + 1)
+      end
+      out = kept
       out = out.byteslice(0, MAX_BYTES).scrub("") if out.bytesize > MAX_BYTES
       "#{out}#{SqlMask::TRUNCATED}"
     end
@@ -182,12 +191,13 @@ module Flare
 
     def collapse_inspect(text)
       text = text.delete(INSPECT_OPEN + INSPECT_CLOSE)
-      loop do
+      MAX_INSPECT_DEPTH.times do
         collapsed = text.gsub(INNER_INSPECT) { "#{INSPECT_OPEN}#{$1 || MASK}#{INSPECT_CLOSE}" }
         break if collapsed == text
 
         text = collapsed
       end
+      text = text.sub(/#<(?m:.*)/, "#<#{MASK}>") if text.match?(INNER_INSPECT)
       text.gsub(INSPECT_OPEN, "#<").gsub(INSPECT_CLOSE, ">")
     end
 
