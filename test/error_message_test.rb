@@ -43,6 +43,15 @@ class ErrorMessageTest < Minitest::Test
                  filtered("Failed to open TCP connection to 10.0.0.5:5432 from 8.8.8.8")
   end
 
+  def test_filtered_catches_what_sits_next_to_personal_data
+    assert_equal "#{F}#{F}", filtered("a@b.co+jane@example.com")
+    assert_equal "card #{F}/29 x", filtered("card 4242 4242 4242 4242 12/29 x")
+    assert_equal "card #{F}", filtered("card 4242 4242 4242 4242 2029")
+    assert_equal "Access denied from #{F}.", filtered("Access denied from 8.8.8.8.")
+    assert_equal "from #{F} and ::1 at 12:30:45 Foo::Bar", filtered("from 2001:4860:4860::8888 and ::1 at 12:30:45 Foo::Bar")
+    assert_equal "DETAIL:  Failing row contains #{F}", filtered("DETAIL:  Failing row contains (1, Jane Smith, jane")
+  end
+
   def test_filtered_takes_out_quoted_text_with_a_space
     assert_equal "Duplicate entry #{F} for key 'users.index_users_on_name'",
                  filtered("Duplicate entry 'Jane Smith' for key 'users.index_users_on_name'")
@@ -115,6 +124,7 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "Connection reset by peer - SSL_connect", strict("Connection reset by peer - SSL_connect")
     assert_equal "undefined method ? for nil", strict("undefined method 'full_name' for nil")
     assert_equal "wrong value ? for bar", strict("wrong value `foo' for bar")
+    assert_equal "fetch ? and :en ?", strict("fetch :ghp_abcdefghij1234567890 and :en ghp_abcdefghijkl")
   end
 
   # either mode
@@ -125,6 +135,8 @@ class ErrorMessageTest < Minitest::Test
       assert_equal "bad #<User> here", clean(%(bad #<User id: 1, name: "Jane Smith"> here), mode)
       assert_equal "bad #<User> here", clean(%(bad #<User name: "a>b", email: "jane@example.com"> here), mode)
       assert_equal "cut #<User>", clean(%(cut #<User name: "Jane Smith", email: "jane@exa), mode)
+      assert_equal "#<Order> ok", clean("#<Order @c=#<User id: 1> @customer_number=987654321> ok", mode)
+      assert_equal "#<Point> #<?>", clean("#<struct Point x=1> #<#<Class:0x1>>", mode)
     end
   end
 
@@ -153,6 +165,11 @@ class ErrorMessageTest < Minitest::Test
     error = RuntimeError.new("HTTP 502")
     assert_equal "HTTP ?", Flare::ErrorMessage.from(error, :nonsense)
     assert_equal "HTTP 502", Flare::ErrorMessage.from(error, :filtered)
+  end
+
+  def test_from_keeps_the_name_only_where_ruby_puts_it
+    error = NoMethodError.new(%(bad "one 'foo' private customer text" in context), :foo)
+    assert_equal "bad ? in context", Flare::ErrorMessage.from(error, :strict)
   end
 
   def test_from_masks_a_name_that_looks_like_a_secret

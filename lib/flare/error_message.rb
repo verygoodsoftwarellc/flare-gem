@@ -26,10 +26,13 @@ module Flare
     FILTERED = ExportFilter::FILTERED
 
     # An object's inspect output holds its data, so only its class is kept in
-    # either mode: #<TCPSocket:0x0001> -> #<TCPSocket>. A ">" inside a quoted
-    # value doesn't end it, and one that never closes runs to the end.
+    # either mode: #<TCPSocket:0x0001> -> #<TCPSocket>. Nested ones collapse
+    # from the inside out, a ">" inside a quoted value doesn't end one, and
+    # one that never closes runs to the end.
     CONSTANT = /(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*/
-    INSPECT = /#<(#{CONSTANT})(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|[^>])*+(?:>|\z)/m
+    INNER_INSPECT = /#<(?:struct )?(#{CONSTANT})?(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|(?!#<)[^>])*+(?:>|\z)/m
+    INSPECT_OPEN = "\u0001"
+    INSPECT_CLOSE = "\u0002"
 
     # A quote right after a letter is an apostrophe ("Couldn't"). One that
     # never closes (or was cut off) runs to the end; a lone backslash at the
@@ -54,22 +57,28 @@ module Flare
     QUOTED_OR_ASSIGNED = /#{ASSIGNED}|#{LEGACY_QUOTED}|#{QUOTED}/
     ANY_QUOTED = /#{LEGACY_QUOTED}|#{QUOTED}/
     KEPT_WORDS = [PLAIN_WORD, CONSTANT_PATH, SYMBOL, KEPT_INSPECT, PUNCTUATION].freeze
-    # The name NameError and NoMethodError give, when it reads as code.
+    # The name NameError and NoMethodError give, when it reads as code, and
+    # the words Ruby puts before it.
+    NAME_PREFIX = /\A(?:undefined (?:local variable or )?method|(?:private|protected) method) /
     CODE_NAME = /\A(?:[A-Za-z_]\w*[?!=]?|#{CONSTANT})\z/
     MAX_CODE_NAME = 100
 
     # Filtered: Postgres puts a row's values in parentheses
     # ("Key (email)=(...)", "Failing row contains (...)"), and in the query
     # it quotes on a LINE line.
-    ROW_VALUES = /(?:(?<=\)=)|(?<=Failing row contains ))\((?m:.*)\)/
+    # A row cut off by the length cap runs to the end.
+    ROW_VALUES = /(?:(?<=\)=)|(?<=Failing row contains ))\((?:(?m:.*)\)|(?m:.*))/
     SQL_LINE = /^(LINE \d+: )(.*)$/
     JWT = /\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/
     SECRET_PREFIX = /(?<![\w-])(?:(?:sk|pk|rk)_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|AKIA|ASIA)[\w-]{8,}/
     EMAIL = /(?<![\w.+%-])[\w.+%-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/
     SSN = /(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])/
     PHONE = /(?<![\w+])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]\d{3}[ .-]\d{4}(?![\w-])|(?<![\w+])\+\d{10,15}(?!\w)/
-    CARD = /(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])/
-    IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/
+    # A run of digits that may hold a card number, maybe next to an expiry or
+    # another group. See card?.
+    CARD = /(?<![\w-])\d(?:[ -]?\d){12,30}(?![\w-])/
+    IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)/
+    IPV6 = /(?<![\w:.])(?=[\h:]*\d)(?:\h{0,4}:){2,7}\h{0,4}(?![\w:])/
     # A token is a long run of letters and digits that changes between upper,
     # lower and digit often, like 9f86d081884c7d65 or sk3Jx9Qm2Lp7Vt5RwB8n,
     # and unlike OAuth2AuthorizationCode.
@@ -87,21 +96,25 @@ module Flare
       return filtered(message) if mode == :filtered
 
       name = code_name(exception)
-      quoted = name && ["'#{name}'", "`#{name}'"].find { |candidate| message.include?(candidate) }
+      prefix = name && message[NAME_PREFIX]
+      quoted = prefix && ["'#{name}'", "`#{name}'"].find { |candidate| message[prefix.length, candidate.length] == candidate }
       return strict(message) unless quoted
 
-      before, after = message.split(quoted, 2)
-      "#{strict(before)}'#{name}'#{strict(after)}"
+      "#{prefix}'#{name}'#{strict(message[(prefix.length + quoted.length)..])}"
     end
 
     def filtered(message)
       text = prepared(message).gsub(ROW_VALUES, FILTERED)
       text = text.gsub(SQL_LINE) { "#{$1}#{SqlMask.mask($2)}" }
       text = ExportFilter.current.name(text)
-      text = text.gsub(JWT, FILTERED).gsub(SECRET_PREFIX, FILTERED).gsub(EMAIL, FILTERED)
-        .gsub(SSN, FILTERED).gsub(PHONE, FILTERED)
-      text = text.gsub(CARD) { |found| luhn?(found.delete(" -")) ? FILTERED : found }
+      text = text.gsub(JWT, FILTERED).gsub(SECRET_PREFIX, FILTERED)
+      # One email right after another ("a@b.co+jane@x.com") is only found once
+      # the first is gone.
+      text = text.gsub(EMAIL, FILTERED) while text.match?(EMAIL)
+      text = text.gsub(SSN, FILTERED).gsub(PHONE, FILTERED)
+      text = text.gsub(CARD) { |found| card?(found) ? FILTERED : found }
       text = text.gsub(IPV4) { |found| public_ip?(found) ? FILTERED : found }
+      text = text.gsub(IPV6) { |found| public_ip?(found) ? FILTERED : found }
       text = text.gsub(WORD_LIKE) { |found| token?(found) ? FILTERED : found }
       text.gsub(ANY_QUOTED) { |found| found.match?(/\s/) ? FILTERED : found }
     end
@@ -118,7 +131,7 @@ module Flare
       rest = word.delete_prefix(lead)
       trail = rest[TRAILING]
       core = rest.delete_suffix(trail)
-      return word if core.empty? || core == MASK || KEPT_WORDS.any? { |pattern| core.match?(pattern) }
+      return word if core.empty? || core == MASK || (KEPT_WORDS.any? { |pattern| core.match?(pattern) } && !secret?(core))
 
       "#{lead}#{MASK}#{trail}"
     end
@@ -129,16 +142,35 @@ module Flare
       # A name can come from input (send(params[:x])), so one that looks like
       # a secret is masked like any other value.
       name = exception.name.to_s
-      name if name.length <= MAX_CODE_NAME && name.match?(CODE_NAME) && !name.match?(SECRET_PREFIX) && !token?(name)
+      name if name.length <= MAX_CODE_NAME && name.match?(CODE_NAME) && !secret?(name)
     rescue StandardError
       nil
     end
 
     # Capped, with inspect output cut down to its class.
     def prepared(message)
-      text = UTF8.scrub(message.to_s)
+      text = UTF8.scrub(message.to_s).delete(INSPECT_OPEN + INSPECT_CLOSE)
       text = "#{text.byteslice(0, MAX_BYTES).scrub("")}#{SqlMask::TRUNCATED}" if text.bytesize > MAX_BYTES
-      text.gsub(INSPECT, '#<\1>')
+      loop do
+        collapsed = text.gsub(INNER_INSPECT) { "#{INSPECT_OPEN}#{$1 || MASK}#{INSPECT_CLOSE}" }
+        break if collapsed == text
+
+        text = collapsed
+      end
+      text.gsub(INSPECT_OPEN, "#<").gsub(INSPECT_CLOSE, ">")
+    end
+
+    def secret?(word)
+      word.match?(SECRET_PREFIX) || token?(word)
+    end
+
+    # Digit groups next to a card number ("4242 4242 4242 4242 12/29") would
+    # spoil the check, so every run of whole groups from either end is tried.
+    def card?(found)
+      groups = found.split(/[ -]/)
+      (1..groups.size).any? do |count|
+        [groups.first(count).join, groups.last(count).join].any? { |digits| digits.length.between?(13, 19) && luhn?(digits) }
+      end
     end
 
     LUHN_DOUBLED = [0, 2, 4, 6, 8, 1, 3, 5, 7, 9].freeze
