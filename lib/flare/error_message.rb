@@ -171,16 +171,21 @@ module Flare
       slice = text.byteslice(0, MAX_BYTES + SLACK_BYTES).scrub("")
       tail = slice.byteslice(MAX_BYTES, SLACK_BYTES).scrub("")
       out = yield(collapse_inspect(slice))
-      unchanged = common_suffix_bytes(out, tail)
-      kept = out.byteslice(0, out.bytesize - unchanged).scrub("")
+      cut = out.bytesize - common_suffix_bytes(out, tail)
       # A word that runs on into the unchanged tail was judged on a part
       # (a URL whose "@" is further on), so it goes.
-      if unchanged.positive? && kept.match?(/\S\z/) && out.byteslice(kept.bytesize, 1).match?(/\S/)
-        kept = kept.byteslice(0, (kept.rindex(/\s/) || -1) + 1)
+      if cut.positive? && cut < out.bytesize && !space_byte?(out.getbyte(cut)) && !space_byte?(out.getbyte(cut - 1))
+        cut -= 1 while cut.positive? && !space_byte?(out.getbyte(cut - 1))
       end
-      out = kept
+      out = out.byteslice(0, cut).scrub("")
       out = out.byteslice(0, MAX_BYTES).scrub("") if out.bytesize > MAX_BYTES
       "#{out}#{SqlMask::TRUNCATED}"
+    end
+
+    SPACE_BYTES = " \t\n\v\f\r".bytes.freeze
+
+    def space_byte?(byte)
+      SPACE_BYTES.include?(byte)
     end
 
     def common_suffix_bytes(a, b)

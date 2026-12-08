@@ -212,6 +212,15 @@ class ErrorMessageTest < Minitest::Test
     assert cleaned.end_with?("fetch  ...")
   end
 
+  def test_multibyte_text_at_the_cap_is_cut_on_a_word
+    %i[filtered strict].each do |mode|
+      word_across = "#{"é " * 1_365}x#{"é" * 600} done #{"z " * 600}"
+      cleaned = clean(word_across, mode)
+      assert cleaned.valid_encoding?
+      assert cleaned.end_with?("é  ..."), cleaned[-12..]
+    end
+  end
+
   def test_deep_inspect_nesting_is_masked
     message = "#{"#<A x=" * 40}1#{">" * 40} after"
     assert_equal "#<?>", filtered(message)
