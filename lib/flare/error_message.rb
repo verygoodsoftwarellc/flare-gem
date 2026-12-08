@@ -22,6 +22,9 @@ module Flare
   # method's name) and masks every other token, so no value goes out.
   module ErrorMessage
     MAX_BYTES = 4_096
+    # A long message is cleaned a little past the cap, so a value the cap cuts
+    # through is still whole when the filters see it. See bounded.
+    SLACK_BYTES = 1_024
     MASK = SqlMask::PLACEHOLDER
     FILTERED = ExportFilter::FILTERED
 
@@ -104,7 +107,19 @@ module Flare
     end
 
     def filtered(message)
-      text = prepared(message).gsub(ROW_VALUES, FILTERED)
+      bounded(message) { |text| filter(text) }
+    end
+
+    def strict(message)
+      bounded(message) do |text|
+        text.gsub(QUOTED_OR_ASSIGNED, MASK).gsub(/\S+/) do |token|
+          token.split(/(=)/).map { |part| part == "=" ? part : strict_word(part) }.join
+        end
+      end
+    end
+
+    def filter(text)
+      text = text.gsub(ROW_VALUES, FILTERED)
       text = text.gsub(SQL_LINE) { "#{$1}#{SqlMask.mask($2)}" }
       text = ExportFilter.current.name(text)
       text = text.gsub(JWT, FILTERED).gsub(SECRET_PREFIX, FILTERED)
@@ -117,12 +132,6 @@ module Flare
       text = text.gsub(IPV6) { |found| public_ip?(found) ? FILTERED : found }
       text = text.gsub(WORD_LIKE) { |found| token?(found) ? FILTERED : found }
       text.gsub(ANY_QUOTED) { |found| found.match?(/\s/) ? FILTERED : found }
-    end
-
-    def strict(message)
-      prepared(message).gsub(QUOTED_OR_ASSIGNED, MASK).gsub(/\S+/) do |token|
-        token.split(/(=)/).map { |part| part == "=" ? part : strict_word(part) }.join
-      end
     end
 
     # A word with its punctuation: kept when plain, code or already masked.
@@ -147,12 +156,31 @@ module Flare
       nil
     end
 
-    # Capped, with inspect output cut down to its class.
-    def prepared(message)
+    # Yields the message with inspect output cut down to its class, and caps
+    # what the block returns. A long message is cleaned up to SLACK_BYTES past
+    # the cap, so a value the cap cuts through is cleaned whole. Then the tail
+    # of that slice that came through unchanged is dropped: it may end in half
+    # a value no filter recognized. What's left is all cleaned text, so it can
+    # be cut anywhere.
+    def bounded(message)
       text = UTF8.scrub(message.to_s)
-      # The word the cap cuts through goes too, since half an email or card
-      # number no longer looks like one.
-      text = "#{text.byteslice(0, MAX_BYTES).scrub("").sub(/\S*\z/, "")}#{SqlMask::TRUNCATED}" if text.bytesize > MAX_BYTES
+      return yield(collapse_inspect(text)) if text.bytesize <= MAX_BYTES
+
+      slice = text.byteslice(0, MAX_BYTES + SLACK_BYTES).scrub("")
+      tail = slice.byteslice(MAX_BYTES, SLACK_BYTES).scrub("")
+      out = yield(collapse_inspect(slice))
+      out = out.byteslice(0, out.bytesize - common_suffix_bytes(out, tail)).scrub("")
+      out = out.byteslice(0, MAX_BYTES).scrub("") if out.bytesize > MAX_BYTES
+      "#{out}#{SqlMask::TRUNCATED}"
+    end
+
+    def common_suffix_bytes(a, b)
+      count = 0
+      count += 1 while count < a.bytesize && count < b.bytesize && a.getbyte(-1 - count) == b.getbyte(-1 - count)
+      count
+    end
+
+    def collapse_inspect(text)
       text = text.delete(INSPECT_OPEN + INSPECT_CLOSE)
       loop do
         collapsed = text.gsub(INNER_INSPECT) { "#{INSPECT_OPEN}#{$1 || MASK}#{INSPECT_CLOSE}" }

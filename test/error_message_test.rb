@@ -197,6 +197,14 @@ class ErrorMessageTest < Minitest::Test
     end
   end
 
+  def test_a_card_the_cap_cuts_through_is_still_filtered
+    card = "4242 4242 4242 4242"
+    %w[0 4 9 12].map(&:to_i).each do |past|
+      message = "#{"x" * (4_096 - card.bytesize + past)} #{card} tail #{"y " * 600}"
+      refute_includes filtered(message), "4242", "card ending #{past} bytes past the cap"
+    end
+  end
+
   def test_long_messages_are_cut
     %i[filtered strict].each do |mode|
       assert_operator clean("x " * 10_000, mode).bytesize, :<=, Flare::ErrorMessage::MAX_BYTES + 4
