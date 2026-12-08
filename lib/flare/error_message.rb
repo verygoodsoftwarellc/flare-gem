@@ -59,7 +59,7 @@ module Flare
     KEPT_WORDS = [PLAIN_WORD, CONSTANT_PATH, SYMBOL, KEPT_INSPECT, PUNCTUATION].freeze
     # The name NameError and NoMethodError give, when it reads as code, and
     # the words Ruby puts before it.
-    NAME_PREFIX = /\A(?:undefined (?:local variable or )?method|(?:private|protected) method) /
+    NAME_PREFIX = /\A(?:undefined (?:local variable or )?method|(?:private|protected) method|super: no superclass method) /
     CODE_NAME = /\A(?:[A-Za-z_]\w*[?!=]?|#{CONSTANT})\z/
     MAX_CODE_NAME = 100
 
@@ -92,7 +92,7 @@ module Flare
     # The message of an exception, cleaned the way mode says. Anything but
     # :filtered is treated as :strict.
     def from(exception, mode)
-      message = exception.message
+      message = UTF8.scrub(exception.message.to_s)
       return filtered(message) if mode == :filtered
 
       name = code_name(exception)
@@ -149,8 +149,9 @@ module Flare
 
     # Capped, with inspect output cut down to its class.
     def prepared(message)
-      text = UTF8.scrub(message.to_s).delete(INSPECT_OPEN + INSPECT_CLOSE)
+      text = UTF8.scrub(message.to_s)
       text = "#{text.byteslice(0, MAX_BYTES).scrub("")}#{SqlMask::TRUNCATED}" if text.bytesize > MAX_BYTES
+      text = text.delete(INSPECT_OPEN + INSPECT_CLOSE)
       loop do
         collapsed = text.gsub(INNER_INSPECT) { "#{INSPECT_OPEN}#{$1 || MASK}#{INSPECT_CLOSE}" }
         break if collapsed == text
@@ -165,11 +166,14 @@ module Flare
     end
 
     # Digit groups next to a card number ("4242 4242 4242 4242 12/29") would
-    # spoil the check, so every run of whole groups from either end is tried.
+    # spoil the check, so every run of whole groups is tried.
     def card?(found)
       groups = found.split(/[ -]/)
-      (1..groups.size).any? do |count|
-        [groups.first(count).join, groups.last(count).join].any? { |digits| digits.length.between?(13, 19) && luhn?(digits) }
+      (0...groups.size).any? do |first|
+        (first...groups.size).any? do |last|
+          digits = groups[first..last].join
+          digits.length.between?(13, 19) && luhn?(digits)
+        end
       end
     end
 

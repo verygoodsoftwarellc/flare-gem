@@ -47,6 +47,7 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "#{F}#{F}", filtered("a@b.co+jane@example.com")
     assert_equal "card #{F}/29 x", filtered("card 4242 4242 4242 4242 12/29 x")
     assert_equal "card #{F}", filtered("card 4242 4242 4242 4242 2029")
+    assert_equal "ref #{F}", filtered("ref 1234 4242 4242 4242 4242 5678")
     assert_equal "Access denied from #{F}.", filtered("Access denied from 8.8.8.8.")
     assert_equal "from #{F} and ::1 at 12:30:45 Foo::Bar", filtered("from 2001:4860:4860::8888 and ::1 at 12:30:45 Foo::Bar")
     assert_equal "DETAIL:  Failing row contains #{F}", filtered("DETAIL:  Failing row contains (1, Jane Smith, jane")
@@ -165,6 +166,16 @@ class ErrorMessageTest < Minitest::Test
     error = RuntimeError.new("HTTP 502")
     assert_equal "HTTP ?", Flare::ErrorMessage.from(error, :nonsense)
     assert_equal "HTTP 502", Flare::ErrorMessage.from(error, :filtered)
+  end
+
+  def test_from_keeps_the_name_after_a_missing_super
+    error = NoMethodError.new("super: no superclass method 'save' for an instance of User", :save)
+    assert_equal "super: no superclass method 'save' for an instance of User", Flare::ErrorMessage.from(error, :strict)
+  end
+
+  def test_from_handles_invalid_utf8
+    error = NoMethodError.new("undefined method 'save' for \xff".b.force_encoding(Encoding::UTF_8), :save)
+    assert_equal "undefined method 'save' for \uFFFD", Flare::ErrorMessage.from(error, :strict)
   end
 
   def test_from_keeps_the_name_only_where_ruby_puts_it
