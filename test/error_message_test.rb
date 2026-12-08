@@ -142,14 +142,22 @@ class ErrorMessageTest < Minitest::Test
   end
 
   def test_from_keeps_the_missing_method_name
+    error = NoMethodError.new("undefined method 'video?' for nil", :video?)
+    assert_equal "undefined method 'video?' for nil", Flare::ErrorMessage.from(error, :strict)
+    assert_equal "undefined method 'video?' for nil", Flare::ErrorMessage.from(error, :filtered)
+  end
+
+  def test_from_keeps_the_name_ruby_raises_with
+    # Wording differs by Ruby version, so only the name is checked.
     error = begin
       nil.video?
     rescue NoMethodError => e
       e
     end
 
-    assert_equal "undefined method 'video?' for nil", Flare::ErrorMessage.from(error, :strict)
-    assert_equal "undefined method 'video?' for nil", Flare::ErrorMessage.from(error, :filtered)
+    %i[strict filtered].each do |mode|
+      assert_match(/\Aundefined method .video\?' for /, Flare::ErrorMessage.from(error, mode))
+    end
   end
 
   def test_from_keeps_a_legacy_quoted_name
