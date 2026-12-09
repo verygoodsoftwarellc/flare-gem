@@ -231,6 +231,8 @@ Traces leave your app only while someone has started tracing an operation in Fla
 
 Captured traces go through your app's `config.filter_parameters` before upload, including query strings, along with a default list of common credential names. SQL statements have their values replaced with `?`, Redis statements keep the command and the key's first segment, MongoDB commands keep their structure with values masked, URLs lose their userinfo and fragments, and mail recipients, subjects, job arguments and exception contents are left out. Cache keys keep only their leading word. Metrics carry names (controller, job, table, operation, host), not values, plus your app's deployed revision (usually a git SHA) so Flare can mark deploys. Your local development database and dashboard keep the full values, except Redis arguments, which aren't kept anywhere.
 
+Errors leave your app only once Flare turns on error tracking for the environment. Each error is then counted in your metrics by its class, a fingerprint and where it happened, such as the controller action or job. For each new error, each process sends at most one sample: the class and message, cleaned as `config.error_messages` says (see [Error messages](#error-messages)), the same for its cause, the backtrace (files, line numbers and method names), the route, the names and types of the request's params (never their values), the trace id, the host name, the Ruby and Flare versions, and your deployed revision.
+
 ## Development
 
 After checking out the repo, run `bin/setup` to install dependencies. Then, run `rake test` to run the tests.
