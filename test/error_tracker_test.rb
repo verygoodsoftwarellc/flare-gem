@@ -323,12 +323,35 @@ class ErrorTrackerTest < Minitest::Test
 
   def test_sample_built_while_tracking_turns_off_is_held_again_once_it_turns_back_on
     enable
-    @configuration.stub(:error_messages, -> { @tracker.apply_rules({ "trace_rules" => [] }) && :filtered }) do
+    @configuration.stub(:error_messages, -> { @tracker.apply_rules({ "trace_rules" => [] }); :filtered }) do
       @tracker.report(raised, handled: false)
     end
     assert_equal 0, @tracker.waiting_count
 
     enable
+    @tracker.report(raised, handled: false)
+    assert_equal 1, @tracker.waiting_count
+  end
+
+  def test_error_reported_as_tracking_turns_off_is_held_again_once_it_turns_back_on
+    enable
+    @configuration.stub(:revision, -> { @tracker.apply_rules({ "trace_rules" => [] }); "abc123" }) do
+      @tracker.report(raised, handled: false)
+    end
+
+    enable
+    @tracker.report(raised, handled: false)
+    assert_equal 1, @tracker.waiting_count
+  end
+
+  def test_sample_built_while_tracking_turns_off_and_on_is_dropped_and_held_again
+    enable
+    toggle = -> { @tracker.apply_rules({ "trace_rules" => [] }); enable; :filtered }
+    @configuration.stub(:error_messages, toggle) do
+      @tracker.report(raised, handled: false)
+    end
+    assert_equal 0, @tracker.waiting_count
+
     @tracker.report(raised, handled: false)
     assert_equal 1, @tracker.waiting_count
   end
@@ -428,6 +451,10 @@ class ErrorTrackerTest < Minitest::Test
     tracker.apply_rules({ "error_tracking" => false })
     queued.each(&:call)
     assert_empty @uploader.uploads
+
+    tracker.apply_rules({ "error_tracking" => true })
+    tracker.report(raised, handled: false)
+    assert_equal requested, tracker.sample_request, "never sent, so it is held again"
   end
 
   private

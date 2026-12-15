@@ -271,10 +271,12 @@ module Flare
 
       json = yield
       @mutex.synchronize do
-        if json && enabled?
+        # A slot gone or a gate off means tracking turned off during the build.
+        if json && enabled? && @waiting.key?(fingerprint)
           @waiting[fingerprint] = meta.merge(json: json)
         else
           @waiting.delete(fingerprint)
+          @seen.delete(fingerprint) if json
         end
       end
     rescue StandardError
@@ -286,7 +288,10 @@ module Flare
       return unless @uploader
 
       executor.post do
-        next unless enabled?
+        unless enabled?
+          @mutex.synchronize { @seen.delete(sample[:fingerprint]) }
+          next
+        end
 
         @upload_count.increment if @uploader.upload(sample, entry)
       rescue StandardError => e
