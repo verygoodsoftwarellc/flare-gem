@@ -273,7 +273,8 @@ module Flare
 
       json = yield
       @mutex.synchronize do
-        if json && enabled?
+        # The slot is gone when tracking turned off (and maybe on) mid-build.
+        if json && enabled? && @waiting.key?(fingerprint)
           @waiting[fingerprint] = meta.merge(json: json)
         else
           @waiting.delete(fingerprint)

@@ -344,6 +344,18 @@ class ErrorTrackerTest < Minitest::Test
     assert_equal 1, @tracker.waiting_count
   end
 
+  def test_sample_built_while_tracking_turns_off_and_on_is_dropped_and_held_again
+    enable
+    toggle = -> { @tracker.apply_rules({ "trace_rules" => [] }); enable; :filtered }
+    @configuration.stub(:error_messages, toggle) do
+      @tracker.report(raised, handled: false)
+    end
+    assert_equal 0, @tracker.waiting_count
+
+    @tracker.report(raised, handled: false)
+    assert_equal 1, @tracker.waiting_count
+  end
+
   def test_flare_report_is_handled_and_safe_without_a_tracker
     assert_nil Flare.report(raised)
 
