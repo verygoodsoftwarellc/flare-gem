@@ -78,17 +78,19 @@ module Flare
 
     # Set from each /api/rules response. Turning off drops whatever is
     # waiting so nothing is sent until it's back on, and forgets those
-    # errors so they can hold a sample again then.
+    # errors so they can hold a sample again then. The gate flips under the
+    # mutex so a sample being held sees it and the drop together.
     def enabled=(value)
-      if value
-        @enabled.make_true
-      elsif @enabled.make_false
-        @counts.drain
-        @mutex.synchronize do
-          @seen.subtract(@waiting.keys)
-          @waiting.clear
-        end
+      return @enabled.make_true if value
+
+      turned_off = @mutex.synchronize do
+        next false unless @enabled.make_false
+
+        @seen.subtract(@waiting.keys)
+        @waiting.clear
+        true
       end
+      @counts.drain if turned_off
     end
 
     # Records one occurrence. Returns true when it counted, false when the
@@ -263,7 +265,7 @@ module Flare
     # errors can't overfill it.
     def hold_sample(fingerprint, meta)
       @mutex.synchronize do
-        return if @seen.include?(fingerprint) || @waiting.size >= MAX_WAITING_SAMPLES || @seen.size >= MAX_SEEN_FINGERPRINTS
+        return if !enabled? || @seen.include?(fingerprint) || @waiting.size >= MAX_WAITING_SAMPLES || @seen.size >= MAX_SEEN_FINGERPRINTS
 
         @seen << fingerprint
         @waiting[fingerprint] = nil
@@ -271,12 +273,10 @@ module Flare
 
       json = yield
       @mutex.synchronize do
-        # A slot gone or a gate off means tracking turned off during the build.
-        if json && enabled? && @waiting.key?(fingerprint)
+        if json && enabled?
           @waiting[fingerprint] = meta.merge(json: json)
         else
           @waiting.delete(fingerprint)
-          @seen.delete(fingerprint) if json
         end
       end
     rescue StandardError
