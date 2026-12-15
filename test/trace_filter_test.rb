@@ -101,6 +101,7 @@ class TraceFilterTest < Minitest::Test
     assert build("url.path", "glob", "/caf?/*").match?(web(path: path)), "? matches one character, not one byte"
     assert build("url.path", "prefix", "/café/").match?(web(path: "/café/menu"))
     assert build("url.path", "prefix", "/caf").match?(web(path: "/caf\xC3/menu".b))
+    assert build("url.path", "glob", "/[a-z]*/menu").match?(web(path: "/caf\xC3/menu".b))
   end
 
   def test_path_falls_back_to_http_target_without_its_query

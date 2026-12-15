@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "rack/utils"
+require_relative "utf8"
 
 module Flare
   # One request filter from a trace rule, compiled once when rules arrive
@@ -120,13 +121,13 @@ module Flare
     end
 
     # Rack servers hand over a BINARY path while the filter value arrives as
-    # UTF-8, so a path with non-ASCII bytes is read as UTF-8 first: otherwise
-    # it never equals the value and start_with? raises. A glob's ? still
-    # matches one character.
+    # UTF-8, so a path with non-ASCII bytes is read as UTF-8 first (bad bytes
+    # replaced): otherwise it never equals the value and start_with? or a
+    # glob raises. A glob's ? still matches one character.
     def path_match?(path)
       return false if path.nil?
 
-      path = String.new(path, encoding: Encoding::UTF_8) unless path.ascii_only?
+      path = UTF8.scrub(path)
       case @op
       when "prefix" then path.start_with?(@value)
       when "equals" then path == @value
