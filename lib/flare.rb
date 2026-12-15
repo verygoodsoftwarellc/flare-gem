@@ -64,7 +64,7 @@ module Flare
     )
     url = "#{configuration.url.chomp('/')}/api/check_ins"
     response = untraced { HttpTransport.new.post(url, JSON.generate(attributes.compact), headers, timeout: 2) }
-    log("Check-in returned HTTP #{response.code}") unless response.code == "204"
+    warn "[Flare] Check-in rejected (HTTP #{response.code}). Check the schedule and project settings." if response.code.start_with?("4")
     response.code == "204"
   rescue StandardError => error
     log("Check-in failed (#{error.class})")

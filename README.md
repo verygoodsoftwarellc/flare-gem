@@ -191,7 +191,7 @@ Flare.check_in("Digest", cron: "0 9 * * 1-5", time_zone: "America/New_York") { s
 
 In an existing Flare environment with Check-ins available, the first successful run registers the schedule. Later pings leave it alone. Edit it under Running Smoothly → Check-ins. To watch for a missing first run, create the check-in there first.
 
-For a job that signals success explicitly, call `Flare.check_in("Backup")` after success. This returns true on receipt and false if disabled or delivery fails. The block form returns the job result. Delivery uses one synchronous POST through the configured metrics transport with a two-second timeout setting. It sends the job name and any schedule options with the usual project, environment and client headers.
+For a job that signals success explicitly, call `Flare.check_in("Backup")` after success. This returns true on receipt and false if disabled or delivery fails. The block form returns the job result. Delivery uses one synchronous POST through the configured metrics transport with two-second open, read and write timeout settings. These are separate limits. A failed request is not retried. It sends the job name and any schedule options with the usual project, environment and client headers.
 
 ## Custom Instrumentation
 

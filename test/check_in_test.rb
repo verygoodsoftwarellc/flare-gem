@@ -13,12 +13,12 @@ class CheckInTest < Minitest::Test
     @requests = []
   end
 
-  def with_transport
+  def with_transport(code = "204")
     transport = Object.new
     requests = @requests
     transport.define_singleton_method(:post) do |url, body, headers, timeout:|
       requests << [url, JSON.parse(body), headers, timeout]
-      Flare::HttpTransport::Response.new(code: "204")
+      Flare::HttpTransport::Response.new(code: code)
     end
     Flare.stub(:configuration, @config) do
       Flare::HttpTransport.stub(:new, transport) { yield }
@@ -40,6 +40,28 @@ class CheckInTest < Minitest::Test
       assert_equal Flare.service_name_for_app, headers.fetch("Flare-Project")
       assert_equal 2, timeout
       assert Flare.check_in("Backup")
+    end
+  end
+
+  def test_rejected_cron_reports_status_without_sensitive_values
+    with_transport("422") do
+      _, message = capture_io do
+        refute Flare.check_in("Digest", cron: "0 9 * * *", time_zone: "UTC")
+      end
+      assert_includes message, "422"
+      refute_includes message, @config.key
+      assert_equal ["0 9 * * *", "UTC"], @requests.first[1].values_at("cron", "time_zone")
+    end
+  end
+
+  def test_skips_disabled_and_unconfigured_clients
+    with_transport do
+      @config.enabled = false
+      refute Flare.check_in("Backup")
+      @config.enabled = true
+      @config.key = nil
+      refute Flare.check_in("Backup")
+      assert_empty @requests
     end
   end
 
