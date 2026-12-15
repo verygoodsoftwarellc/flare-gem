@@ -182,16 +182,16 @@ config.error_messages = :strict
 
 ## Job check-ins
 
-Wrap a recurring job to ping Flare when it returns normally. Exceptions propagate without sending a ping.
+Wrap a recurring job and Flare sees when it starts, how long it takes, and whether it raised. Exceptions are reported as a failed run, then re-raised.
 
 ```ruby
 Flare.check_in("Backup", every_minutes: 1440, grace_minutes: 15) { run_backup }
 Flare.check_in("Digest", cron: "0 9 * * 1-5", time_zone: "America/New_York") { send_digest }
 ```
 
-In an existing Flare environment with Check-ins available, the first successful run registers the schedule. Later pings leave it alone. Edit it under Running Smoothly → Check-ins. To watch for a missing first run, create the check-in there first.
+In an existing Flare environment with Check-Ins available, the first ping registers the schedule. Later pings leave it alone. Edit it under Running Smoothly → Check-Ins. To watch for a missing first run, create the check-in there first. For jobs Flare already sees, you can watch them there without any code.
 
-For a job that signals success explicitly, call `Flare.check_in("Backup")` after success. This returns true on receipt and false if disabled or delivery fails. The block form returns the job result. Delivery uses one synchronous POST through the configured metrics transport with two-second open, read and write timeout settings. These are separate limits. A failed request is not retried. It sends the job name and any schedule options with the usual project, environment and client headers.
+For a job that signals success explicitly, call `Flare.check_in("Backup")` after success. This returns true on receipt and false if disabled or delivery fails. The block form returns the job result. Each ping is one synchronous POST through the configured metrics transport with two-second open, read and write timeout settings, two per run with the block. A failed request is not retried and never fails the job. It sends the job name, the status (start, ok or fail), the duration or the exception's class and message, and any schedule options with the usual project, environment and client headers.
 
 ## Custom Instrumentation
 

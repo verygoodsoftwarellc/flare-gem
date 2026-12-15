@@ -26,15 +26,16 @@ class CheckInTest < Minitest::Test
     end
   end
 
-  def test_reports_after_success_and_returns_result
+  def test_reports_the_start_and_how_long_the_block_took_and_returns_result
     with_transport do
       result = Flare.check_in("Backup", every_minutes: 60, grace_minutes: 2) do
-        assert_empty @requests
+        assert_equal ["start"], @requests.map { |request| request[1]["status"] }
         :done
       end
       assert_equal :done, result
-      url, data, headers, timeout = @requests.fetch(0)
+      url, data, headers, timeout = @requests.fetch(1)
       assert_equal "https://example.test/api/check_ins", url
+      assert_kind_of Integer, data.delete("duration_ms")
       assert_equal({"name" => "Backup", "every_minutes" => 60, "grace_minutes" => 2}, data)
       assert_equal "Bearer test-key", headers.fetch("Authorization")
       assert_equal Flare.rails_env_name, headers.fetch("Flare-Environment")
@@ -66,10 +67,13 @@ class CheckInTest < Minitest::Test
     end
   end
 
-  def test_job_failure_propagates_without_a_ping
+  def test_job_failure_reports_a_failure_and_propagates
     with_transport do
-      assert_raises(ArgumentError) { Flare.check_in("Backup") { raise ArgumentError } }
-      assert_empty @requests
+      assert_raises(ArgumentError) { Flare.check_in("Backup") { raise ArgumentError, "bad input" } }
+      assert_equal [
+        {"name" => "Backup", "status" => "start"},
+        {"name" => "Backup", "status" => "fail", "message" => "ArgumentError: bad input"}
+      ], @requests.map { |request| request[1] }
     end
   end
 

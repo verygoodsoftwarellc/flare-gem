@@ -47,10 +47,24 @@ module Flare
     yield(configuration) if block_given?
   end
 
+  # Tells Flare a scheduled job ran. With a block, it reports the start, then
+  # how long the block took, or that it raised (and re-raises). Schedule
+  # options make the check-in on its first ping; later pings leave it alone.
   def check_in(name, every_minutes: nil, cron: nil, time_zone: nil, grace_minutes: nil)
-    result = yield if block_given?
-    sent = send_check_in(name: name, every_minutes: every_minutes, cron: cron, time_zone: time_zone, grace_minutes: grace_minutes)
-    block_given? ? result : sent
+    schedule = { every_minutes: every_minutes, cron: cron, time_zone: time_zone, grace_minutes: grace_minutes }
+    return send_check_in(name: name, **schedule) unless block_given?
+
+    send_check_in(name: name, status: "start", **schedule)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    begin
+      result = yield
+    rescue => error
+      send_check_in(name: name, status: "fail", message: "#{error.class}: #{error.message}"[0, 255], **schedule)
+      raise
+    end
+    duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
+    send_check_in(name: name, duration_ms: duration_ms, **schedule)
+    result
   end
 
   def send_check_in(**attributes)
