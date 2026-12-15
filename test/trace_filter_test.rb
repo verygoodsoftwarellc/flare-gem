@@ -98,6 +98,7 @@ class TraceFilterTest < Minitest::Test
     refute build("url.path", "prefix", "/thé/").match?(web(path: path))
     assert build("url.path", "equals", "/café/menu").match?(web(path: path))
     assert build("url.path", "glob", "/café/*").match?(web(path: path))
+    assert build("url.path", "glob", "/caf?/*").match?(web(path: path)), "? matches one character, not one byte"
     assert build("url.path", "prefix", "/café/").match?(web(path: "/café/menu"))
     assert build("url.path", "prefix", "/caf").match?(web(path: "/caf\xC3/menu".b))
   end
