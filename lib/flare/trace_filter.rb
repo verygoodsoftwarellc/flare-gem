@@ -58,7 +58,7 @@ module Flare
         return value.freeze if field == "url.query_param" && value.is_a?(String)
         return nil unless text?(value)
 
-        value.freeze
+        value.b.freeze
       when "between"
         return nil if !value.is_a?(Array) || value.length != 2
 
@@ -119,9 +119,13 @@ module Flare
       end
     end
 
+    # Compares bytes: Puma hands Rack a BINARY path, the filter value
+    # arrives as UTF-8, and a path with non-ASCII bytes would otherwise
+    # never equal the value or raise in start_with?.
     def path_match?(path)
       return false if path.nil?
 
+      path = path.b unless path.encoding == Encoding::BINARY
       case @op
       when "prefix" then path.start_with?(@value)
       when "equals" then path == @value

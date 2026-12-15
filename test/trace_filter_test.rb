@@ -91,6 +91,19 @@ class TraceFilterTest < Minitest::Test
     assert build("url.path", "glob", "/accounts/**/passages").match?(web(path: "/accounts/9/x/passages"))
   end
 
+  # Puma hands Rack a BINARY PATH_INFO, while a filter value from JSON is
+  # UTF-8, so a path with non-ASCII bytes has to match byte for byte.
+  def test_binary_path_with_non_ascii_bytes_matches_a_utf8_filter
+    path = "/caf\xC3\xA9/menu".b
+
+    assert build("url.path", "prefix", "/café/").match?(web(path: path))
+    refute build("url.path", "prefix", "/thé/").match?(web(path: path))
+    assert build("url.path", "equals", "/café/menu").match?(web(path: path))
+    assert build("url.path", "glob", "/café/*").match?(web(path: path))
+    assert build("url.path", "prefix", "/café/").match?(web(path: "/café/menu"))
+    assert build("url.path", "prefix", "/caf").match?(web(path: "/caf\xC3/menu".b))
+  end
+
   def test_path_falls_back_to_http_target_without_its_query
     filter = build("url.path", "equals", "/passages")
 
