@@ -5,6 +5,8 @@ require_relative "flare/configuration"
 
 require "opentelemetry/sdk"
 
+require "json"
+require_relative "flare/http_transport"
 require_relative "flare/client_headers"
 require_relative "flare/source_location"
 require_relative "flare/metric_key"
@@ -44,6 +46,31 @@ module Flare
   def configure
     yield(configuration) if block_given?
   end
+
+  def check_in(name, every_minutes: nil, cron: nil, time_zone: nil, grace_minutes: nil)
+    result = yield if block_given?
+    sent = send_check_in(name: name, every_minutes: every_minutes, cron: cron, time_zone: time_zone, grace_minutes: grace_minutes)
+    block_given? ? result : sent
+  end
+
+  def send_check_in(**attributes)
+    return false unless enabled? && configuration.metrics_enabled && configuration.metrics_submission_configured?
+
+    headers = ClientHeaders.to_h.merge(
+      "Authorization" => "Bearer #{configuration.key}",
+      "Flare-Project" => service_name_for_app,
+      "Flare-Environment" => rails_env_name,
+      "Content-Type" => "application/json"
+    )
+    url = "#{configuration.url.chomp('/')}/api/check_ins"
+    response = untraced { HttpTransport.new.post(url, JSON.generate(attributes.compact), headers, timeout: 2) }
+    log("Check-in returned HTTP #{response.code}") unless response.code == "204"
+    response.code == "204"
+  rescue StandardError => error
+    log("Check-in failed (#{error.class})")
+    false
+  end
+  private_class_method :send_check_in
 
   def enabled?
     configuration.enabled

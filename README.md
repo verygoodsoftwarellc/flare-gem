@@ -180,6 +180,19 @@ In both, an object's inspect output keeps only its class (`#<TCPSocket>`), and p
 config.error_messages = :strict
 ```
 
+## Job check-ins
+
+Wrap a recurring job to ping Flare when it returns normally. Exceptions propagate without sending a ping.
+
+```ruby
+Flare.check_in("Backup", every_minutes: 1440, grace_minutes: 15) { run_backup }
+Flare.check_in("Digest", cron: "0 9 * * 1-5", time_zone: "America/New_York") { send_digest }
+```
+
+In an existing Flare environment with Check-ins available, the first successful run registers the schedule. Later pings leave it alone. Edit it under Running Smoothly → Check-ins. To watch for a missing first run, create the check-in there first.
+
+For a job that signals success explicitly, call `Flare.check_in("Backup")` after success. This returns true on receipt and false if disabled or delivery fails. The block form returns the job result. Delivery uses one synchronous POST through the configured metrics transport with a two-second timeout setting. It sends the job name and any schedule options with the usual project, environment and client headers.
+
 ## Custom Instrumentation
 
 Flare automatically captures Rails internals, but you can also instrument your own code. Use `ActiveSupport::Notifications.instrument` with an `app.` prefix:

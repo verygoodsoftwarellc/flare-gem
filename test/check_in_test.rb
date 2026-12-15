@@ -1,0 +1,67 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "flare"
+require "minitest/mock"
+
+class CheckInTest < Minitest::Test
+  def setup
+    @config = Flare::Configuration.new
+    @config.enabled = @config.metrics_enabled = true
+    @config.url = "https://example.test/"
+    @config.key = "test-key"
+    @requests = []
+  end
+
+  def with_transport
+    transport = Object.new
+    requests = @requests
+    transport.define_singleton_method(:post) do |url, body, headers, timeout:|
+      requests << [url, JSON.parse(body), headers, timeout]
+      Flare::HttpTransport::Response.new(code: "204")
+    end
+    Flare.stub(:configuration, @config) do
+      Flare::HttpTransport.stub(:new, transport) { yield }
+    end
+  end
+
+  def test_reports_after_success_and_returns_result
+    with_transport do
+      result = Flare.check_in("Backup", every_minutes: 60, grace_minutes: 2) do
+        assert_empty @requests
+        :done
+      end
+      assert_equal :done, result
+      url, data, headers, timeout = @requests.fetch(0)
+      assert_equal "https://example.test/api/check_ins", url
+      assert_equal({"name" => "Backup", "every_minutes" => 60, "grace_minutes" => 2}, data)
+      assert_equal "Bearer test-key", headers.fetch("Authorization")
+      assert_equal Flare.rails_env_name, headers.fetch("Flare-Environment")
+      assert_equal Flare.service_name_for_app, headers.fetch("Flare-Project")
+      assert_equal 2, timeout
+      assert Flare.check_in("Backup")
+    end
+  end
+
+  def test_job_failure_propagates_without_a_ping
+    with_transport do
+      assert_raises(ArgumentError) { Flare.check_in("Backup") { raise ArgumentError } }
+      assert_empty @requests
+    end
+  end
+
+  def test_disabled_and_transport_failures_leave_the_job_alone
+    with_transport do
+      @config.metrics_enabled = false
+      assert_equal 42, Flare.check_in("Backup") { 42 }
+      assert_empty @requests
+    end
+    @config.metrics_enabled = true
+    Flare.stub(:configuration, @config) do
+      Flare::HttpTransport.stub(:new, -> { raise IOError }) do
+        refute Flare.check_in("Backup")
+        assert_equal 42, Flare.check_in("Backup") { 42 }
+      end
+    end
+  end
+end
