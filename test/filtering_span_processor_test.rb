@@ -72,6 +72,31 @@ end
     assert_equal %w[child root], exported_ids
   end
 
+  def test_holds_a_sampled_trace_open_past_a_nested_job_span
+    @processor.on_finish(span(trace_id: "t1", span_id: "job", sampled: true, parent_span_id: "root", kind: :consumer))
+    sleep 0.1
+
+    assert_empty @exporter.exports, "a job run inside the trace doesn't end it"
+
+    @processor.on_finish(span(trace_id: "t1", span_id: "root", sampled: true, parent_span_id: nil, kind: :consumer))
+    @processor.force_flush
+
+    assert_equal [%w[job root]], @exporter.exports.map { |batch| batch.map(&:span_id) }
+  end
+
+  def test_holds_a_marked_trace_open_past_a_nested_job_span
+    @marker.mark("t1", owner_span_id: "rack", rule_id: 1)
+    @processor.on_finish(span(trace_id: "t1", span_id: "job", sampled: false, parent_span_id: "rack", kind: :consumer))
+    sleep 0.1
+
+    assert_empty @exporter.exports, "a job run inline doesn't end the request's trace"
+
+    @processor.on_finish(span(trace_id: "t1", span_id: "rack", sampled: false, parent_span_id: "remote", kind: :server))
+    wait_until { @exporter.exports.flatten.length == 2 }
+
+    assert_equal [%w[job rack]], @exporter.exports.map { |batch| batch.map(&:span_id) }
+  end
+
   def test_enqueues_marked_spans_when_the_owner_span_finishes
     @marker.mark("t1", owner_span_id: "rack", rule_id: 1)
     @processor.on_finish(span(trace_id: "t1", span_id: "child", sampled: false))

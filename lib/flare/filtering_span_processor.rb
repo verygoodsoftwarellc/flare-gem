@@ -25,8 +25,7 @@ module Flare
   # span: "slow" or "error" for a failure, "baseline" for a passing request
   # kept for comparison, "match" for an all_requests rule's filtered match.
   # on_start marks a sampled root of such a rule, so a sampled request has
-  # an owner too, and a job or server span nested inside it (perform_now)
-  # doesn't end it.
+  # an owner too.
   class FilteringSpanProcessor
     SUCCESS = OpenTelemetry::SDK::Trace::Export::SUCCESS
     FAILURE = OpenTelemetry::SDK::Trace::Export::FAILURE
@@ -117,12 +116,13 @@ module Flare
 
       MetricSpanProcessor.note_handled_job(span) if @slo_check
       span_data = span.respond_to?(:to_span_data) ? span.to_span_data : span
-      complete = owner_finished || sampled_completion_span?(span_data)
+      # A marked trace ends when its owner (the request) finishes, a sampled
+      # one when its root does. A job or server span nested inside it
+      # (perform_now) is part of the trace, so it doesn't end it.
+      complete = owner_finished || (!marked && root_span?(span_data))
 
-      rule = judged_rule(ctx.trace_id, marked) if complete
+      rule = judged_rule(ctx.trace_id, marked) if owner_finished
       if rule
-        # Only the owner ends the request; a nested job or server span is part of it.
-        return enqueue(span_data, complete: false) unless owner_finished
         return discard_trace(ctx.trace_id) if rule == EXPIRED_RULE
 
         reason = verdict(rule, span_data)
@@ -538,21 +538,11 @@ module Flare
       Process.clock_gettime(Process::CLOCK_MONOTONIC)
     end
 
-    def sampled_completion_span?(span_data)
-      root_span?(span_data) || entry_span?(span_data)
-    end
-
     def root_span?(span_data)
       parent_id = span_data.parent_span_id if span_data.respond_to?(:parent_span_id)
       parent_id.nil? ||
         (parent_id.respond_to?(:empty?) && parent_id.empty?) ||
         parent_id == OpenTelemetry::Trace::INVALID_SPAN_ID
-    end
-
-    def entry_span?(span_data)
-      return false unless span_data.respond_to?(:kind)
-
-      span_data.kind == :server || span_data.kind == :consumer
     end
 
     def detect_forking

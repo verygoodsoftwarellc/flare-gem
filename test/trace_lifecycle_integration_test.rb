@@ -97,6 +97,26 @@ def test_failures_only_rule_judges_a_request_that_runs_a_job_inline_at_the_reque
   assert_equal ["GET /users", "ReportJob perform", "sql.active_record"], blobs.first["spans"].map { |s| s["name"] }.sort
 end
 
+  def test_all_requests_rule_uploads_a_request_that_runs_a_job_inline_as_one_trace
+    provider, remote = configured_provider(
+      rules: [{ "id" => 7, "match_attributes" => { "code.namespace" => "UsersController" }, "rate" => 1.0 }],
+      flush_interval: 0.02
+    )
+
+    finish_request_trace(provider, attributes: { "code.namespace" => "UsersController" }) do
+      run_job_inline(provider)
+      sleep 0.1 # the request keeps running after the job
+    end
+
+    assert_equal SUCCESS, provider.force_flush(timeout: 1)
+    assert_equal 1, remote.batches.length, "the trace is uploaded once, request included"
+    batch = remote.batches.first
+    blob = Flare::TraceBlob.build(trace_id: batch.first.trace_id, spans: batch).to_h
+    assert_equal "GET /users", blob["root_name"]
+    assert_equal 7, blob["trace_rule_id"]
+    assert_equal ["GET /users", "ReportJob perform", "sql.active_record"], blob["spans"].map { |s| s["name"] }.sort
+  end
+
   def test_errors_rule_with_filters_keeps_matching_errors_and_a_capped_baseline
     provider, remote = configured_provider(
       rules: [{ "id" => 7, "match_attributes" => { "code.namespace" => "UsersController" }, "rate" => 1.0,
@@ -137,7 +157,7 @@ end
 
   private
 
-  def configured_provider(rules:, slo_rules: [])
+  def configured_provider(rules:, slo_rules: [], flush_interval: 60)
     sampler = Flare::Sampler.new
     sampler.update_rules(rules)
     provider = OpenTelemetry::SDK::Trace::TracerProvider.new(
@@ -158,7 +178,7 @@ end
       marker: Flare::Marker.new,
       sampler: sampler,
       slo_check: Flare::MetricSpanProcessor.new(storage: nil, slo_manager: slo_manager),
-      flush_interval: 60,
+      flush_interval: flush_interval,
       logger: Logger.new(IO::NULL)
     )
     provider.add_span_processor(processor)
@@ -196,14 +216,16 @@ end
   end
 
   class RecordingTraceExporter < Flare::TraceExporter
-    attr_reader :spans
+    attr_reader :batches
 
     def initialize
-      @spans = []
+      @batches = []
     end
 
+    def spans = @batches.flatten
+
     def export(spans, timeout: nil)
-      @spans.concat(spans)
+      @batches << spans
       SUCCESS
     end
 
