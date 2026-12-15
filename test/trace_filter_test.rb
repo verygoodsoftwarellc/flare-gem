@@ -102,6 +102,7 @@ class TraceFilterTest < Minitest::Test
     assert build("url.path", "prefix", "/café/").match?(web(path: "/café/menu"))
     assert build("url.path", "prefix", "/caf").match?(web(path: "/caf\xC3/menu".b))
     assert build("url.path", "glob", "/[a-z]*/menu").match?(web(path: "/caf\xC3/menu".b))
+    assert build("url.path", "prefix", "/café/").match?(web(path: String.new(path, encoding: Encoding::ISO_8859_1)))
   end
 
   def test_path_falls_back_to_http_target_without_its_query
