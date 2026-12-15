@@ -77,13 +77,17 @@ module Flare
     end
 
     # Set from each /api/rules response. Turning off drops whatever is
-    # waiting so nothing is sent until it's back on.
+    # waiting so nothing is sent until it's back on. Those errors were never
+    # sent, so they can hold a sample again once it is.
     def enabled=(value)
       if value
         @enabled.make_true
       elsif @enabled.make_false
         @counts.drain
-        @mutex.synchronize { @waiting.clear }
+        @mutex.synchronize do
+          @seen.subtract(@waiting.keys)
+          @waiting.clear
+        end
       end
     end
 

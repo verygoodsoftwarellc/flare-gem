@@ -305,6 +305,41 @@ class ErrorTrackerTest < Minitest::Test
     refute_nil refused
   end
 
+  def test_sample_waiting_when_tracking_turns_off_is_held_again_once_it_turns_back_on
+    enable
+    @tracker.report(error_at("app/models/sent.rb", "go"), handled: false)
+    sent = @tracker.sample_request
+    @tracker.apply_rules({ "error_tracking" => true, "error_uploads" => sent.map { |fp| upload_entry(fp) } }, requested: sent)
+    @tracker.report(error_at("app/models/waiting.rb", "go"), handled: false)
+    waiting_fingerprint = @tracker.sample_request.first
+
+    @tracker.apply_rules({ "trace_rules" => [] })
+    enable
+    @tracker.report(error_at("app/models/sent.rb", "go"), handled: false)
+    @tracker.report(error_at("app/models/waiting.rb", "go"), handled: false)
+
+    assert_equal [waiting_fingerprint], @tracker.sample_request, "only the sample that was never sent is held again"
+    @tracker.apply_rules({ "error_tracking" => true, "error_uploads" => [upload_entry(waiting_fingerprint)] },
+                         requested: [waiting_fingerprint])
+    assert_equal [sent.first, waiting_fingerprint], @uploader.uploads.map { |sample, _| sample[:fingerprint] }
+  end
+
+  def test_sample_built_while_tracking_turns_off_is_held_again_once_it_turns_back_on
+    tracker = @tracker
+    @configuration.define_singleton_method(:error_messages) do
+      tracker.apply_rules({ "trace_rules" => [] })
+      super()
+    end
+    enable
+    @tracker.report(raised, handled: false)
+    assert_equal 0, @tracker.waiting_count
+    @configuration.singleton_class.send(:remove_method, :error_messages)
+
+    enable
+    @tracker.report(raised, handled: false)
+    assert_equal 1, @tracker.waiting_count
+  end
+
   def test_flare_report_is_handled_and_safe_without_a_tracker
     assert_nil Flare.report(raised)
 
