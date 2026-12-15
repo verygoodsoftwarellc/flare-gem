@@ -110,7 +110,8 @@ end
 
     assert_equal SUCCESS, provider.force_flush(timeout: 1)
     assert_equal 1, remote.batches.length, "the trace is uploaded once, request included"
-    blob = Flare::TraceBlob.build(trace_id: remote.spans.first.trace_id, spans: remote.batches.first).to_h
+    batch = remote.batches.first
+    blob = Flare::TraceBlob.build(trace_id: batch.first.trace_id, spans: batch).to_h
     assert_equal "GET /users", blob["root_name"]
     assert_equal 7, blob["trace_rule_id"]
     assert_equal ["GET /users", "ReportJob perform", "sql.active_record"], blob["spans"].map { |s| s["name"] }.sort
@@ -215,15 +216,15 @@ end
   end
 
   class RecordingTraceExporter < Flare::TraceExporter
-    attr_reader :spans, :batches
+    attr_reader :batches
 
     def initialize
-      @spans = []
       @batches = []
     end
 
+    def spans = @batches.flatten
+
     def export(spans, timeout: nil)
-      @spans.concat(spans)
       @batches << spans
       SUCCESS
     end

@@ -25,8 +25,7 @@ module Flare
   # span: "slow" or "error" for a failure, "baseline" for a passing request
   # kept for comparison, "match" for an all_requests rule's filtered match.
   # on_start marks a sampled root of such a rule, so a sampled request has
-  # an owner too, and a job or server span nested inside it (perform_now)
-  # doesn't end it.
+  # an owner too.
   class FilteringSpanProcessor
     SUCCESS = OpenTelemetry::SDK::Trace::Export::SUCCESS
     FAILURE = OpenTelemetry::SDK::Trace::Export::FAILURE
