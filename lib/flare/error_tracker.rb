@@ -77,8 +77,8 @@ module Flare
     end
 
     # Set from each /api/rules response. Turning off drops whatever is
-    # waiting so nothing is sent until it's back on. Those errors were never
-    # sent, so they can hold a sample again once it is.
+    # waiting so nothing is sent until it's back on, and forgets those
+    # errors so they can hold a sample again then.
     def enabled=(value)
       if value
         @enabled.make_true
