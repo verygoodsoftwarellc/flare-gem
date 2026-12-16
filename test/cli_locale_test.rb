@@ -70,6 +70,18 @@ class CLILocaleTest < Minitest::Test
     assert_includes out, "set in .env"
   end
 
+  def test_doctor_and_status_find_an_exported_key_without_a_utf8_locale
+    File.binwrite(File.join(@app, ".env"), "GREETING=Caf\xE9\nexport FLARE_KEY=abc\n".b)
+
+    out, err, status = flare("doctor")
+    assert status.success?, err
+    assert_includes out, "FLARE_KEY configured"
+
+    out, err, status = flare("status")
+    assert status.success?, err
+    assert_includes out, "set in .env"
+  end
+
   def test_connect_reads_a_utf8_claude_config_without_a_utf8_locale
     File.write(File.join(@home, ".claude.json"), %({"projects":{"/Users/josé/app":{}},"mcpServers":{}}))
     claude = File.join(@home, "bin", "claude")
