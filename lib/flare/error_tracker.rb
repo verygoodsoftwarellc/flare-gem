@@ -344,10 +344,7 @@ module Flare
     end
 
     def ignored?(error)
-      ignored = Array(@configuration.ignore_errors)
-      return false if ignored.empty?
-
-      error.class.ancestors.any? { |ancestor| ignored.include?(ancestor.name) }
+      MetricSpanProcessor.ignored_error?(@configuration.ignore_errors, error.class.ancestors.map(&:name))
     end
 
     # The span's own exception, or for a job whose retry recorded it on a

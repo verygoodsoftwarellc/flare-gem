@@ -372,7 +372,7 @@ module Flare
 
     def span_error?(span)
       return false if span.status&.code != OpenTelemetry::Trace::Status::ERROR
-      return true if @ignore_errors.empty?
+      return true if Array(@ignore_errors).empty?
 
       type = exception_type(span)
       type.nil? || !ignored_exception_type?(type)
@@ -408,7 +408,12 @@ module Flare
     def ignored_exception_type?(type)
       klass = ActiveSupport::Inflector.safe_constantize(type)
       names = klass.is_a?(Class) ? klass.ancestors.map(&:name) : [type]
-      names.any? { |name| @ignore_errors.include?(name) }
+      self.class.ignored_error?(@ignore_errors, names)
+    end
+
+    # The list can hold classes as well as names; a class's to_s is its name.
+    def self.ignored_error?(ignore_errors, names)
+      Array(ignore_errors).any? { |entry| names.include?(entry.to_s) }
     end
 
     def extract_job_system(span)

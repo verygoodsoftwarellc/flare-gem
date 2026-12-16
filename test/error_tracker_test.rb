@@ -140,6 +140,15 @@ class ErrorTrackerTest < Minitest::Test
     assert @tracker.report(raised, handled: false)
   end
 
+  def test_ignored_error_classes_and_subclasses_are_skipped
+    enable
+    @configuration.ignore_errors = Flare::Configuration::DEFAULT_IGNORE_ERRORS.dup
+    @configuration.ignore_errors << NotFoundError
+    refute @tracker.report(raised_with(MissingThingError), handled: false)
+    refute @tracker.report(raised_with(NotFoundError), handled: false)
+    assert @tracker.report(raised, handled: false)
+  end
+
   def test_default_noise_is_ignored
     defaults = Flare::Configuration::DEFAULT_IGNORE_ERRORS
     assert_includes defaults, "ActionController::RoutingError"
