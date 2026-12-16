@@ -702,7 +702,13 @@ module Flare
       # Record names its own bookkeeping. HTTP goes by kind and properties.
       def category_filter(category)
         if category == "http"
-          method_exists = "EXISTS (SELECT 1 FROM flare_properties method_prop WHERE method_prop.owner_type = 'Flare::Span' AND method_prop.owner_id = s.id AND method_prop.key IN (#{HTTP_METHOD_KEYS.map { "?" }.join(", ")}))"
+          method_exists = <<~SQL
+            EXISTS (
+              SELECT 1 FROM flare_properties method_prop
+              WHERE method_prop.owner_type = 'Flare::Span' AND method_prop.owner_id = s.id
+                AND method_prop.key IN (#{HTTP_METHOD_KEYS.map { "?" }.join(", ")})
+            )
+          SQL
           return ["", ["s.kind = ?", method_exists], ["client", *HTTP_METHOD_KEYS]]
         end
 
