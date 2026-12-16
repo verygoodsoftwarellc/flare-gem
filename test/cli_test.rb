@@ -408,7 +408,6 @@ class DoctorCommandTest < Minitest::Test
     assert_includes out, ".gitignore missing: .env"
   end
 
-  # dotenv reads this line, so the app gets the key from it.
   def test_finds_an_exported_key_in_env
     FileUtils.mkdir_p(File.join(@dir, "config/initializers"))
     File.write(File.join(@dir, "config/initializers/flare.rb"), "# config")
