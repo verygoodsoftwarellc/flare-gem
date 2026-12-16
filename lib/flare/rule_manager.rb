@@ -23,9 +23,8 @@ module Flare
   # 5xx and exceptions are logged + counted; the timer just tries again
   # on the next tick.
   #
-  # Fork-safe: the first after_fork in a child process clears the pool and
-  # restarts the timer so each child polls independently; later calls in
-  # the same process do nothing.
+  # Fork-safe: after_fork clears the pool and restarts the timer in the
+  # child process so each child polls independently.
   class RuleManager
     DEFAULT_INTERVAL = 30
 

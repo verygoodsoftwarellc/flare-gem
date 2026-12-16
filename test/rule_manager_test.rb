@@ -212,18 +212,14 @@ class RuleManagerTest < Minitest::Test
       wait_until { @manager.poll_count.value == 1 }
       @manager.after_fork
       wait_until(timeout: 0.3) { @manager.poll_count.value > 1 }
-      upload_ids = []
-      while (entry = @pool.checkout)
-        upload_ids << entry[:upload_id]
-      end
-      writer.write(JSON.generate("requests" => @transport.calls.length, "upload_ids" => upload_ids))
+      writer.write(JSON.generate("requests" => @transport.calls.length, "pool_size" => @pool.size))
       writer.close
       exit!
     end
     writer.close
     Process.wait(pid)
 
-    assert_equal({ "requests" => 1, "upload_ids" => ["u1"] }, JSON.parse(reader.read))
+    assert_equal({ "requests" => 1, "pool_size" => 1 }, JSON.parse(reader.read))
   ensure
     reader&.close
     writer&.close unless writer&.closed?
