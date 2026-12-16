@@ -106,6 +106,33 @@ class StorageTest < Minitest::Test
     end
   end
 
+  def test_http_lists_client_spans_with_a_request_method_under_either_semantic_convention
+    with_storage do |storage, path|
+      spans = {
+        "net_http_stable" => ["GET", "client", { "http.request.method" => "GET", "server.address" => "127.0.0.1", "server.port" => 4361, "url.scheme" => "http", "url.path" => "/json", "http.response.status_code" => 200 }],
+        "net_http_old" => ["HTTP GET", "client", { "http.method" => "GET", "net.peer.name" => "127.0.0.1", "net.peer.port" => 4361, "http.scheme" => "http", "http.target" => "/json", "http.status_code" => 200 }],
+        "net_http_dup" => ["POST", "client", { "http.method" => "POST", "http.request.method" => "POST", "server.address" => "127.0.0.1", "url.path" => "/json" }],
+        "redis" => ["GET", "client", { "db.system" => "redis", "db.statement" => "GET user:?" }],
+        "postgres" => ["SELECT", "client", { "db.system" => "postgresql", "db.statement" => "SELECT 1" }],
+        "connect" => ["connect", "internal", { "server.address" => "127.0.0.1", "server.port" => 4361 }],
+        "notification" => ["app.http_sync", "internal", { "endpoint" => "/sync" }],
+      }
+      db = SQLite3::Database.new(path)
+      spans.each do |span_id, (name, kind, properties)|
+        db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES (?, ?, ?, 't', 'p', 1, 2, 'now', 'now')", [name, kind, span_id])
+        owner_id = db.last_insert_row_id
+        properties.each do |key, value|
+          db.execute("INSERT INTO flare_properties (key, value, value_type, owner_type, owner_id, created_at, updated_at) VALUES (?, ?, 0, 'Flare::Span', ?, 'now', 'now')", [key, JSON.generate(value), owner_id])
+        end
+      end
+      db.close
+
+      assert_equal %w[net_http_dup net_http_old net_http_stable], storage.list_spans_by_category("http").map { |span| span[:span_id] }.sort
+      assert_equal 3, storage.count_spans_by_category("http")
+      assert_equal 2, storage.count_spans_by_category("http", name: "GET")
+    end
+  end
+
   def test_count_queries_by_trace_batches_trace_ids_under_old_sqlite_bind_limits
     with_storage do |storage, path|
       insert_span(path, "sql.active_record", Time.now)

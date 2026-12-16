@@ -131,7 +131,7 @@ module Flare
         "queries" => ["sql.active_record", "mysql", "postgres", "sqlite"],
         "cache" => ["cache_read.active_support", "cache_write.active_support", "cache_delete.active_support", "cache_exist?.active_support", "cache_fetch_hit.active_support"],
         "views" => ["render_template.action_view", "render_partial.action_view", "render_layout.action_view", "render_collection.action_view"],
-        "http" => ["HTTP", "net_http"],
+        "http" => [], # Handled specially via kind and properties
         "mail" => ["deliver.action_mailer", "process.action_mailer"],
         "redis" => ["redis"],
         "exceptions" => [] # Handled specially via events
@@ -151,10 +151,22 @@ module Flare
           TRANSACTION_STATEMENTS.include?(properties["db.statement"].to_s.strip.upcase)
       end
 
+      # Outgoing HTTP calls are client spans with a request method. The name
+      # can't tell: opentelemetry-instrumentation-net_http before 0.28 names
+      # them "HTTP GET" with http.method, 0.28+ names them "GET" with
+      # http.request.method, and OTEL_SEMCONV_STABILITY_OPT_IN=http/dup sets
+      # both keys. Redis and database client spans have no request method.
+      HTTP_METHOD_KEYS = %w[http.request.method http.method].freeze
+
+      # The http filter's rule in Ruby, for one span.
+      def self.http_client_span?(span)
+        properties = span[:properties] || {}
+        span[:kind] == "client" && HTTP_METHOD_KEYS.any? { |key| properties.key?(key) }
+      end
+
       # List spans by category (for the spans listing pages)
       def list_spans_by_category(category, name: nil, sort: nil, limit: 50, offset: 0)
-        patterns = SPAN_CATEGORIES[category] || []
-        return [] if patterns.empty? && category != "exceptions"
+        return [] unless SPAN_CATEGORIES.key?(category)
 
         if category == "exceptions"
           # Exceptions are stored as events on spans, not as spans themselves
@@ -198,8 +210,7 @@ module Flare
       end
 
       def count_spans_by_category(category, name: nil)
-        patterns = SPAN_CATEGORIES[category] || []
-        return 0 if patterns.empty? && category != "exceptions"
+        return 0 unless SPAN_CATEGORIES.key?(category)
 
         if category == "exceptions"
           return count_exception_spans(name: name)
@@ -688,8 +699,13 @@ module Flare
 
       # SQL join, conditions and bind values that select a category's spans by
       # name. Queries also leave out transaction statements and what Active
-      # Record names its own bookkeeping.
+      # Record names its own bookkeeping. HTTP goes by kind and properties.
       def category_filter(category)
+        if category == "http"
+          method_exists = "EXISTS (SELECT 1 FROM flare_properties method_prop WHERE method_prop.owner_type = 'Flare::Span' AND method_prop.owner_id = s.id AND method_prop.key IN (#{HTTP_METHOD_KEYS.map { "?" }.join(", ")}))"
+          return ["", ["s.kind = ?", method_exists], ["client", *HTTP_METHOD_KEYS]]
+        end
+
         patterns = SPAN_CATEGORIES.fetch(category)
         conditions = ["(#{patterns.map { "s.name LIKE ?" }.join(" OR ")})"]
         values = patterns.map { |p| "%#{p}%" }
