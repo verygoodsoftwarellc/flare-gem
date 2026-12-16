@@ -405,6 +405,26 @@ end
     processor&.shutdown(timeout: 1)
   end
 
+  def test_binary_path_with_non_ascii_bytes_gets_its_verdict
+    processor = failures_only_processor(
+      verdict: "slow",
+      filters: [{ "field" => "url.path", "op" => "prefix", "value" => "/café/" }]
+    )
+    @marker.mark("t1", owner_span_id: "rack", rule_id: 7, judged: true)
+
+    processor.on_finish(span(trace_id: "t1", span_id: "child", sampled: false, parent_span_id: "rack"))
+    processor.on_finish(span(trace_id: "t1", span_id: "rack", sampled: false, parent_span_id: "remote", kind: :server,
+                             attributes: { "url.path" => "/caf\xC3\xA9/menu".b }))
+    processor.force_flush
+
+    assert_equal 0, processor.exception_count.value
+    assert_equal %w[rack], @slo_check.judged
+    assert_equal %w[child rack], @exporter.exports.flatten.map(&:span_id).sort
+    refute @marker.marked?("t1")
+  ensure
+    processor&.shutdown(timeout: 1)
+  end
+
   def test_all_requests_rule_with_filters_keeps_matches_as_match
     processor = failures_only_processor(
       verdict: nil,

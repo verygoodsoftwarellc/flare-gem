@@ -91,6 +91,20 @@ class TraceFilterTest < Minitest::Test
     assert build("url.path", "glob", "/accounts/**/passages").match?(web(path: "/accounts/9/x/passages"))
   end
 
+  def test_binary_path_with_non_ascii_bytes_matches_a_utf8_filter
+    path = "/caf\xC3\xA9/menu".b
+
+    assert build("url.path", "prefix", "/café/").match?(web(path: path))
+    refute build("url.path", "prefix", "/thé/").match?(web(path: path))
+    assert build("url.path", "equals", "/café/menu").match?(web(path: path))
+    assert build("url.path", "glob", "/café/*").match?(web(path: path))
+    assert build("url.path", "glob", "/caf?/*").match?(web(path: path)), "? matches one character, not one byte"
+    assert build("url.path", "prefix", "/café/").match?(web(path: "/café/menu"))
+    assert build("url.path", "prefix", "/caf").match?(web(path: "/caf\xC3/menu".b))
+    assert build("url.path", "glob", "/[a-z]*/menu").match?(web(path: "/caf\xC3/menu".b))
+    assert build("url.path", "prefix", "/café/").match?(web(path: String.new(path, encoding: Encoding::ISO_8859_1)))
+  end
+
   def test_path_falls_back_to_http_target_without_its_query
     filter = build("url.path", "equals", "/passages")
 

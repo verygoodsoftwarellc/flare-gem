@@ -119,9 +119,15 @@ module Flare
       end
     end
 
+    # Rack servers hand over a BINARY path while the filter value arrives as
+    # UTF-8, so a path with non-ASCII bytes is read as UTF-8 first, whatever
+    # its encoding tag, with bad bytes replaced: otherwise it never equals the
+    # value and start_with? or a glob raises. A glob's ? still matches one
+    # character.
     def path_match?(path)
       return false if path.nil?
 
+      path = String.new(path, encoding: Encoding::UTF_8).scrub unless path.ascii_only?
       case @op
       when "prefix" then path.start_with?(@value)
       when "equals" then path == @value
