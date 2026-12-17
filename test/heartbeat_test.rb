@@ -85,6 +85,27 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
+  def test_does_not_retry_a_redirect_or_a_beat_that_cannot_be_encoded
+    with_transport("308") do
+      refute Flare.heartbeat("Backup")
+      assert_equal 1, @requests.size
+    end
+    @requests.clear
+    with_transport do
+      refute Flare.heartbeat("Backup\xFF".b.force_encoding("UTF-8"))
+      assert_empty @requests
+      assert_empty @sleeps
+    end
+  end
+
+  def test_a_broken_configuration_still_runs_the_job
+    @config.key = 123
+    with_transport do
+      assert_equal 42, Flare.heartbeat("Backup") { 42 }
+      assert_empty @requests
+    end
+  end
+
   def test_skips_disabled_and_unconfigured_clients
     with_transport do
       @config.enabled = false

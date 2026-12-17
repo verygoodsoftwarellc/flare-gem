@@ -74,15 +74,24 @@ module Flare
   def send_heartbeat(**attributes)
     return false unless enabled? && configuration.metrics_enabled && configuration.metrics_submission_configured?
 
+    url = "#{configuration.url.chomp('/')}/api/heartbeats"
+    body = JSON.generate(attributes.compact)
+    headers = ClientHeaders.to_h.merge(
+      "Authorization" => "Bearer #{configuration.key}",
+      "Flare-Project" => service_name_for_app,
+      "Flare-Environment" => rails_env_name,
+      "Content-Type" => "application/json"
+    )
     retries = attributes[:status] == "start" ? 0 : HEARTBEAT_RETRIES
     backoff = BackoffPolicy.new(min_timeout_ms: 500, max_timeout_ms: 1_000, multiplier: 2, randomization_factor: 0.2)
     loop do
       problem = begin
-        code = post_heartbeat(attributes).code
+        code = untraced { HttpTransport.new.post(url, body, headers, timeout: 2) }.code
         return true if code == "204"
 
-        if code.start_with?("4")
-          warn("[Flare] Heartbeat returned HTTP #{code}")
+        unless code.start_with?("5")
+          message = "Heartbeat returned HTTP #{code}"
+          code.start_with?("4") ? warn("[Flare] #{message}") : log(message)
           return false
         end
         "returned HTTP #{code}"
@@ -97,19 +106,11 @@ module Flare
       retries -= 1
       sleep(backoff.next_interval / 1000.0)
     end
+  rescue StandardError => error
+    log("Heartbeat failed (#{error.class})")
+    false
   end
-
-  def post_heartbeat(attributes)
-    headers = ClientHeaders.to_h.merge(
-      "Authorization" => "Bearer #{configuration.key}",
-      "Flare-Project" => service_name_for_app,
-      "Flare-Environment" => rails_env_name,
-      "Content-Type" => "application/json"
-    )
-    url = "#{configuration.url.chomp('/')}/api/heartbeats"
-    untraced { HttpTransport.new.post(url, JSON.generate(attributes.compact), headers, timeout: 2) }
-  end
-  private_class_method :send_heartbeat, :post_heartbeat
+  private_class_method :send_heartbeat
 
   def enabled?
     configuration.enabled
