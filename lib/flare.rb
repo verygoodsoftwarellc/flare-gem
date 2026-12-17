@@ -49,25 +49,25 @@ module Flare
 
   # Tells Flare a scheduled job ran. With a block, it reports the start, then
   # how long the block took, or that it raised (and re-raises). Schedule
-  # options make the check-in on its first ping; later pings leave it alone.
-  def check_in(name, every_minutes: nil, cron: nil, time_zone: nil, grace_minutes: nil)
+  # options make the heartbeat on its first beat; later beats leave it alone.
+  def heartbeat(name, every_minutes: nil, cron: nil, time_zone: nil, grace_minutes: nil)
     schedule = { every_minutes: every_minutes, cron: cron, time_zone: time_zone, grace_minutes: grace_minutes }
-    return send_check_in(name: name, **schedule) unless block_given?
+    return send_heartbeat(name: name, **schedule) unless block_given?
 
-    send_check_in(name: name, status: "start", **schedule)
+    send_heartbeat(name: name, status: "start", **schedule)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     begin
       result = yield
     rescue => error
-      send_check_in(name: name, status: "fail", message: "#{error.class}: #{error.message}"[0, 255], **schedule)
+      send_heartbeat(name: name, status: "fail", message: "#{error.class}: #{error.message}"[0, 255], **schedule)
       raise
     end
     duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
-    send_check_in(name: name, duration_ms: duration_ms, **schedule)
+    send_heartbeat(name: name, duration_ms: duration_ms, **schedule)
     result
   end
 
-  def send_check_in(**attributes)
+  def send_heartbeat(**attributes)
     return false unless enabled? && configuration.metrics_enabled && configuration.metrics_submission_configured?
 
     headers = ClientHeaders.to_h.merge(
@@ -76,18 +76,18 @@ module Flare
       "Flare-Environment" => rails_env_name,
       "Content-Type" => "application/json"
     )
-    url = "#{configuration.url.chomp('/')}/api/check_ins"
+    url = "#{configuration.url.chomp('/')}/api/heartbeats"
     response = untraced { HttpTransport.new.post(url, JSON.generate(attributes.compact), headers, timeout: 2) }
     return true if response.code == "204"
 
-    message = "Check-in returned HTTP #{response.code}"
+    message = "Heartbeat returned HTTP #{response.code}"
     response.code.start_with?("4") ? warn("[Flare] #{message}") : log(message)
     false
   rescue StandardError => error
-    log("Check-in failed (#{error.class})")
+    log("Heartbeat failed (#{error.class})")
     false
   end
-  private_class_method :send_check_in
+  private_class_method :send_heartbeat
 
   def enabled?
     configuration.enabled
