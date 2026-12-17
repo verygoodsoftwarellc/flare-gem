@@ -14,15 +14,22 @@ class HeartbeatTest < Minitest::Test
     @requests = []
   end
 
-  def with_transport(code = "204")
+  def with_transport(*codes)
+    codes = ["204"] if codes.empty?
     transport = Object.new
     requests = @requests
     transport.define_singleton_method(:post) do |url, body, headers, timeout:|
       requests << [url, JSON.parse(body), headers, timeout]
+      code = codes.size > 1 ? codes.shift : codes.first
+      raise code if code.is_a?(Class)
       Flare::HttpTransport::Response.new(code: code)
     end
+    @sleeps = []
+    sleeps = @sleeps
     Flare.stub(:configuration, @config) do
-      Flare::HttpTransport.stub(:new, transport) { yield }
+      Flare.stub(:sleep, ->(seconds) { sleeps << seconds }) do
+        Flare::HttpTransport.stub(:new, transport) { yield }
+      end
     end
   end
 
@@ -56,6 +63,28 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
+  def test_retries_a_final_beat_after_a_5xx_or_connection_error
+    with_transport("503", IOError, "204") do
+      assert Flare.heartbeat("Backup")
+      assert_equal 3, @requests.size
+      assert_equal 2, @sleeps.size
+      assert @sleeps.all? { |seconds| seconds.between?(0.4, 1.2) }
+    end
+  end
+
+  def test_gives_up_after_two_retries_and_never_retries_a_start_or_a_4xx
+    with_transport("503") do
+      assert_equal :done, Flare.heartbeat("Backup") { :done }
+      assert_equal ["start", nil, nil, nil], @requests.map { |request| request[1]["status"] }
+    end
+    @requests.clear
+    with_transport("422") do
+      _, message = capture_io { refute Flare.heartbeat("Backup") }
+      assert_includes message, "422"
+      assert_equal 1, @requests.size
+    end
+  end
+
   def test_skips_disabled_and_unconfigured_clients
     with_transport do
       @config.enabled = false
@@ -84,11 +113,9 @@ class HeartbeatTest < Minitest::Test
       assert_empty @requests
     end
     @config.metrics_enabled = true
-    Flare.stub(:configuration, @config) do
-      Flare::HttpTransport.stub(:new, -> { raise IOError }) do
-        refute Flare.heartbeat("Backup")
-        assert_equal 42, Flare.heartbeat("Backup") { 42 }
-      end
+    with_transport(IOError) do
+      refute Flare.heartbeat("Backup")
+      assert_equal 42, Flare.heartbeat("Backup") { 42 }
     end
   end
 end

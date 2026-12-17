@@ -67,9 +67,39 @@ module Flare
     result
   end
 
+  # A lost final beat looks like a missed run, so it gets two more tries
+  # after a connection error or 5xx. A start beat only adds the duration.
+  HEARTBEAT_RETRIES = 2
+
   def send_heartbeat(**attributes)
     return false unless enabled? && configuration.metrics_enabled && configuration.metrics_submission_configured?
 
+    retries = attributes[:status] == "start" ? 0 : HEARTBEAT_RETRIES
+    backoff = BackoffPolicy.new(min_timeout_ms: 500, max_timeout_ms: 1_000, multiplier: 2, randomization_factor: 0.2)
+    loop do
+      problem = begin
+        code = post_heartbeat(attributes).code
+        return true if code == "204"
+
+        if code.start_with?("4")
+          warn("[Flare] Heartbeat returned HTTP #{code}")
+          return false
+        end
+        "returned HTTP #{code}"
+      rescue StandardError => error
+        "failed (#{error.class})"
+      end
+
+      if retries.zero?
+        log("Heartbeat #{problem}")
+        return false
+      end
+      retries -= 1
+      sleep(backoff.next_interval / 1000.0)
+    end
+  end
+
+  def post_heartbeat(attributes)
     headers = ClientHeaders.to_h.merge(
       "Authorization" => "Bearer #{configuration.key}",
       "Flare-Project" => service_name_for_app,
@@ -77,17 +107,9 @@ module Flare
       "Content-Type" => "application/json"
     )
     url = "#{configuration.url.chomp('/')}/api/heartbeats"
-    response = untraced { HttpTransport.new.post(url, JSON.generate(attributes.compact), headers, timeout: 2) }
-    return true if response.code == "204"
-
-    message = "Heartbeat returned HTTP #{response.code}"
-    response.code.start_with?("4") ? warn("[Flare] #{message}") : log(message)
-    false
-  rescue StandardError => error
-    log("Heartbeat failed (#{error.class})")
-    false
+    untraced { HttpTransport.new.post(url, JSON.generate(attributes.compact), headers, timeout: 2) }
   end
-  private_class_method :send_heartbeat
+  private_class_method :send_heartbeat, :post_heartbeat
 
   def enabled?
     configuration.enabled
