@@ -52,6 +52,30 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
+  def guarded_job(ready)
+    Flare.heartbeat("Guarded") do
+      return :skipped unless ready
+      :ran
+    end
+  end
+
+  def test_an_early_return_from_the_block_still_ends_the_run
+    with_transport do
+      assert_equal :skipped, guarded_job(false)
+      assert_equal ["start", nil], @requests.map { |request| request[1]["status"] }
+      assert_kind_of Integer, @requests.last[1]["duration_ms"]
+      assert_equal :ran, guarded_job(true)
+      assert_equal 4, @requests.size
+    end
+  end
+
+  def test_an_interrupt_sends_no_final_beat
+    with_transport do
+      assert_raises(Interrupt) { Flare.heartbeat("Backup") { raise Interrupt } }
+      assert_equal ["start"], @requests.map { |request| request[1]["status"] }
+    end
+  end
+
   def test_rejected_cron_reports_status_without_sensitive_values
     with_transport("422") do
       _, message = capture_io do

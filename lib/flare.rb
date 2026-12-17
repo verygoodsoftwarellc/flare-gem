@@ -56,15 +56,24 @@ module Flare
 
     send_heartbeat(name: name, status: "start", **schedule)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    raised = false
+    # The final beat goes in ensure so a `return`, `break` or `next` out of
+    # the block still counts as a run. An Interrupt or exit sends nothing.
     begin
-      result = yield
+      yield
     rescue => error
+      raised = true
       send_heartbeat(name: name, status: "fail", message: "#{error.class}: #{error.message}"[0, 255], **schedule)
       raise
+    rescue Exception
+      raised = true
+      raise
+    ensure
+      unless raised
+        duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
+        send_heartbeat(name: name, duration_ms: duration_ms, **schedule)
+      end
     end
-    duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
-    send_heartbeat(name: name, duration_ms: duration_ms, **schedule)
-    result
   end
 
   # A lost final beat looks like a missed run, so it gets two more tries
