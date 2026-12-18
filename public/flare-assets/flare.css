@@ -402,7 +402,6 @@ code, pre {
 .badge-http { background: rgba(138,107,154,0.15); color: #7a4a8a; }
 .badge-exception { background: rgba(197,48,48,0.15); color: #a53030; }
 .badge-other { background: var(--cb-bg-muted); color: var(--cb-text-secondary); }
-.badge-redis { background: rgba(197,48,48,0.12); color: #a53030; }
 
 /* --- Search / Filters --- */
 .filters {

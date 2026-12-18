@@ -4,17 +4,6 @@
 
   started_at = Time.at(@span[:start_timestamp] / 1_000_000_000.0) rescue nil
 
-  # Determine badge class based on category
-  badge_class = case @category
-    when "queries" then "sql"
-    when "cache" then "cache"
-    when "views" then "view"
-    when "http" then "http"
-    when "mail" then "mail"
-    when "exceptions" then "exception"
-    else "other"
-  end
-
   # Get display name
   display_name = @span[:name]
 
@@ -56,7 +45,7 @@
   <div class="detail-header">
     <div class="detail-header-left">
       <div class="detail-title">
-        <span class="badge badge-<%= badge_class %>"><%= @category&.singularize&.titleize || "Span" %></span>
+        <span class="badge badge-<%= category_config[:badge_class] %>"><%= @category&.singularize&.titleize || "Span" %></span>
         <h1><%= display_name %></h1>
       </div>
       <div class="detail-meta">
