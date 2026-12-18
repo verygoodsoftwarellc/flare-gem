@@ -1567,6 +1567,25 @@ class MetricSpanProcessorTest < Minitest::Test
     assert_equal({ count: 4, sum_ms: 200, error_count: 1, slow_count: 0, latency_buckets: [0, 0, 0, 0, 0, 4], max_ms: 50 }, @storage.drain.values.first)
   end
 
+  def test_ignore_errors_match_listed_classes_and_their_subclasses
+    processor = Flare::MetricSpanProcessor.new(storage: @storage, ignore_errors: Flare::Configuration::DEFAULT_IGNORE_ERRORS + [RetryLaterError])
+
+    processor.on_end(failed_job_span(RetryLaterError.name))
+    processor.on_end(failed_job_span(RetrySoonerError.name))
+    processor.on_end(failed_job_span("ArgumentError"))
+
+    assert_equal 1, @storage.drain.values.first[:error_count]
+  end
+
+  def test_a_single_ignored_name_matches_the_whole_name
+    processor = Flare::MetricSpanProcessor.new(storage: @storage, ignore_errors: "Missing::RetryError")
+
+    processor.on_end(failed_job_span("Missing::RetryError"))
+    processor.on_end(failed_job_span("RetryError"))
+
+    assert_equal 1, @storage.drain.values.first[:error_count]
+  end
+
   def test_ignore_errors_match_unloadable_classes_by_exact_name
     processor = Flare::MetricSpanProcessor.new(storage: @storage, ignore_errors: ["Missing::RetryError"])
 
