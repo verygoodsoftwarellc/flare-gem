@@ -78,6 +78,8 @@ module Flare
     end
 
     def after_fork
+      return if @pid == $$
+
       @pid = $$
       @pool.after_fork
       stop

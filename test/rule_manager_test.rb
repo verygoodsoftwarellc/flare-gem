@@ -192,7 +192,56 @@ class RuleManagerTest < Minitest::Test
     assert_equal 1, @manager.poll_count.value
   end
 
+  # Puma's on_worker_boot calls Flare.after_fork, then the first span in the
+  # worker calls it again through MetricSpanProcessor#detect_forking.
+  def test_after_fork_restarts_polling_once_per_child_process
+    @transport.queue(
+      ok({
+        "trace_rules" => [
+          { "id" => 1, "match_attributes" => {}, "rate" => 1.0,
+            "urls" => [{ "upload_id" => "u1", "key" => "k1", "put_url" => "https://r2/u1",
+                         "expires_at" => (Time.now + 60).iso8601 }] }
+        ]
+      })
+    )
+    reader, writer = IO.pipe
+
+    pid = fork do
+      reader.close
+      @manager.after_fork
+      wait_until { @manager.poll_count.value == 1 }
+      @manager.after_fork
+      wait_until(timeout: 0.3) { @manager.poll_count.value > 1 }
+      writer.write(JSON.generate("requests" => @transport.calls.length, "pool_size" => @pool.size))
+      writer.close
+      exit!
+    end
+    writer.close
+    Process.wait(pid)
+
+    assert_equal({ "requests" => 1, "pool_size" => 1 }, JSON.parse(reader.read))
+  ensure
+    reader&.close
+    writer&.close unless writer&.closed?
+  end
+
+  def test_after_fork_in_the_same_process_does_not_poll
+    @manager.after_fork
+
+    assert_empty @transport.calls
+    refute @manager.running?
+  ensure
+    @manager.stop
+  end
+
   private
+
+  def wait_until(timeout: 1)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    until yield || Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+      sleep 0.01
+    end
+  end
 
   def ok(payload, etag: nil)
     headers = etag ? { "ETag" => etag } : {}
