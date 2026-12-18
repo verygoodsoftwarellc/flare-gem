@@ -58,7 +58,8 @@ module Flare
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     raised = false
     # The final beat goes in ensure so a `return`, `break` or `next` out of
-    # the block still counts as a run. An Interrupt or exit sends nothing.
+    # the block still counts as a run. An Interrupt, exit or killed thread
+    # sends nothing. A killed Fiber looks like a return here, so it counts.
     begin
       yield
     rescue => error
@@ -69,7 +70,7 @@ module Flare
       raised = true
       raise
     ensure
-      unless raised
+      unless raised || Thread.current.status == "aborting"
         duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
         send_heartbeat(name: name, duration_ms: duration_ms, **schedule)
       end

@@ -76,6 +76,16 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
+  def test_a_killed_thread_sends_no_final_beat
+    with_transport do
+      entered = Queue.new
+      thread = Thread.new { Flare.heartbeat("Backup") { entered << true; sleep } }
+      entered.pop
+      thread.kill.join
+      assert_equal ["start"], @requests.map { |request| request[1]["status"] }
+    end
+  end
+
   def test_rejected_cron_reports_status_without_sensitive_values
     with_transport("422") do
       _, message = capture_io do

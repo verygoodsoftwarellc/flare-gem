@@ -182,7 +182,7 @@ config.error_messages = :strict
 
 ## Heartbeats
 
-Wrap a recurring job and Flare sees when it starts, how long it takes, and whether it raised. Exceptions are reported as a failed run, then re-raised. A `return`, `break` or `next` out of the block still counts as a run; an `Interrupt` or `exit` sends no final beat.
+Wrap a recurring job and Flare sees when it starts, how long it takes, and whether it raised. Exceptions are reported as a failed run, then re-raised. A `return`, `break` or `next` out of the block still counts as a run; an `Interrupt`, `exit` or killed thread sends no final beat.
 
 ```ruby
 Flare.heartbeat("Backup", every_minutes: 1440, grace_minutes: 15) { run_backup }
