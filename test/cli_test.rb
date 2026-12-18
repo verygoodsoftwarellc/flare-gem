@@ -4,6 +4,7 @@ require "minitest/autorun"
 require "fileutils"
 require "tmpdir"
 require "stringio"
+require "minitest/mock"
 
 $LOAD_PATH.unshift File.expand_path("../lib", __dir__)
 require "flare/cli"
@@ -300,6 +301,25 @@ class SetupCommandDotenvTest < Minitest::Test
     assert_equal "GREETING=Caf\xE9\nFLARE_KEY=new_token\n".b, File.binread(path)
   end
 
+  def test_replaces_an_exported_key_in_place
+    path = File.join(@dir, ".env")
+    File.binwrite(path, "GREETING=Caf\xE9\n  export FLARE_KEY = old_token\r\nOTHER_VAR=hello\n".b)
+
+    capture_io { Flare::SetupCommand.new(force: false).send(:save_to_dotenv, "new_token") }
+
+    assert_equal "GREETING=Caf\xE9\n  export FLARE_KEY=new_token\r\nOTHER_VAR=hello\n".b, File.binread(path)
+  end
+
+  def test_skips_auth_when_dotenv_exports_the_key
+    File.write(File.join(@dir, ".env"), "export FLARE_KEY=existing_key\n")
+
+    out, = TCPServer.stub(:new, ->(*) { flunk "started auth" }) do
+      capture_io { Flare::SetupCommand.new(force: false).send(:authenticate) }
+    end
+
+    assert_includes out, "FLARE_KEY already set in .env, skipping auth."
+  end
+
   def test_creates_dotenv_when_user_confirms
     cmd = Flare::SetupCommand.new(force: false)
 
@@ -385,6 +405,18 @@ class DoctorCommandTest < Minitest::Test
 
     out, = capture_io { Flare::DoctorCommand.new.run }
 
+    assert_includes out, ".gitignore missing: .env"
+  end
+
+  def test_finds_an_exported_key_in_env
+    FileUtils.mkdir_p(File.join(@dir, "config/initializers"))
+    File.write(File.join(@dir, "config/initializers/flare.rb"), "# config")
+    File.write(File.join(@dir, ".env"), "export FLARE_KEY=test_key\n")
+    File.write(File.join(@dir, ".gitignore"), "/log\nflare.sqlite3*\n")
+
+    out, = capture_io { Flare::DoctorCommand.new.run }
+
+    assert_includes out, "FLARE_KEY configured"
     assert_includes out, ".gitignore missing: .env"
   end
 
@@ -572,6 +604,26 @@ class StatusCommandTest < Minitest::Test
     cmd = Flare::StatusCommand.new
     out, = capture_io { cmd.run }
     assert_includes out, "set in .env"
+  end
+
+  def test_shows_key_from_dotenv_in_each_form_dotenv_reads
+    ["export FLARE_KEY=test_key", "  FLARE_KEY=test_key", "\texport  FLARE_KEY = test_key", "FLARE_KEY: test_key"].each do |line|
+      File.write(File.join(@dir, ".env"), "OTHER_VAR=hello\n#{line}\n")
+
+      out, = capture_io { Flare::StatusCommand.new.run }
+
+      assert_includes out, "set in .env", line
+    end
+  end
+
+  def test_shows_key_not_configured_when_dotenv_has_no_value_for_it
+    ["export FLARE_KEY=", "FLARE_KEY =  ", "# FLARE_KEY=test_key", "FLARE_KEY_OLD=test_key", "FLARE_KEY:test_key"].each do |line|
+      File.write(File.join(@dir, ".env"), "#{line}\n")
+
+      out, = capture_io { Flare::StatusCommand.new.run }
+
+      assert_includes out, "not configured", line
+    end
   end
 
   def test_shows_key_not_configured

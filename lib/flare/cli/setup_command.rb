@@ -326,8 +326,8 @@ module Flare
       if File.exist?(env_path)
         contents = File.binread(env_path)
         key_entry = "FLARE_KEY=#{token}".b
-        if contents.match?(/^FLARE_KEY=/)
-          contents = contents.gsub(/^FLARE_KEY=.*$/) { key_entry }
+        if contents.match?(DOTENV_KEY_LINE)
+          contents = contents.gsub(DOTENV_KEY_LINE) { $~[:prefix] + key_entry }
         else
           contents = contents.chomp + "\n#{key_entry}\n"
         end

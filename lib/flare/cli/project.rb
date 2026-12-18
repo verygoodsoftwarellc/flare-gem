@@ -4,6 +4,11 @@ module Flare
   module CLI
     # What the commands need to know about the app they're run in.
     module Project
+      # A FLARE_KEY line as dotenv reads it: optional leading spaces, an
+      # optional "export ", then "=" or ": " with optional spaces around it.
+      # The value is taken as written, so quotes and comments aren't unwrapped.
+      DOTENV_KEY_LINE = /^(?<prefix>[ \t]*(?:export[ \t]+)?)FLARE_KEY[ \t]*(?:=|:(?=[ \t]))[ \t]*(?<value>[^\r\n]*)/
+
       private
 
       # Also matches /.env*, the rule in a new Rails app's .gitignore. The last
@@ -17,7 +22,7 @@ module Flare
       # by hand. Setup and doctor both treat that .env as needing to be ignored.
       def key_in_dotenv?
         env_path = File.join(Dir.pwd, ".env")
-        File.exist?(env_path) && File.binread(env_path).match?(/^FLARE_KEY=.+/)
+        File.exist?(env_path) && File.binread(env_path).scan(DOTENV_KEY_LINE).any? { |_prefix, value| !value.empty? }
       end
 
       def credentials_exist?
