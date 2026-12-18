@@ -70,7 +70,7 @@ module Flare
       raised = true
       raise
     ensure
-      unless raised || Thread.current.status == "aborting"
+      if !raised && Thread.current.status != "aborting"
         duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
         send_heartbeat(name: name, duration_ms: duration_ms, **schedule)
       end
