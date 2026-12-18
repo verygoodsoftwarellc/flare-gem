@@ -47,38 +47,37 @@ module Flare
     yield(configuration) if block_given?
   end
 
-  # Tells Flare a scheduled job ran. With a block, it reports the start, then
-  # how long the block took, or that it raised (and re-raises). Schedule
+  # Tells Flare a scheduled job ran. With a block, it reports how long the
+  # block took, and whether it raised (then re-raises). Schedule
   # options make the heartbeat on its first beat; later beats leave it alone.
   def heartbeat(name, every_minutes: nil, cron: nil, time_zone: nil, grace_minutes: nil)
     schedule = { every_minutes: every_minutes, cron: cron, time_zone: time_zone, grace_minutes: grace_minutes }
     return send_heartbeat(name: name, **schedule) unless block_given?
 
-    send_heartbeat(name: name, status: "start", **schedule)
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    elapsed_ms = -> { ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round }
     raised = false
-    # The final beat goes in ensure so a `return`, `break` or `next` out of
+    # The run's beat goes in ensure so a `return`, `break` or `next` out of
     # the block still counts as a run. An Interrupt, exit or killed thread
     # sends nothing. A killed Fiber looks like a return here, so it counts.
     begin
       yield
     rescue => error
       raised = true
-      send_heartbeat(name: name, status: "fail", message: "#{error.class}: #{error.message}"[0, 255], **schedule)
+      send_heartbeat(name: name, status: "fail", duration_ms: elapsed_ms.call, message: "#{error.class}: #{error.message}"[0, 255], **schedule)
       raise
     rescue Exception
       raised = true
       raise
     ensure
       if !raised && Thread.current.status != "aborting"
-        duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
-        send_heartbeat(name: name, duration_ms: duration_ms, **schedule)
+        send_heartbeat(name: name, duration_ms: elapsed_ms.call, **schedule)
       end
     end
   end
 
-  # A lost final beat looks like a missed run, so it gets two more tries
-  # after a connection error or 5xx. A start beat only adds the duration.
+  # A lost beat looks like a missed run, so it gets two more tries after a
+  # connection error or 5xx.
   HEARTBEAT_RETRIES = 2
 
   def send_heartbeat(**attributes)
@@ -92,7 +91,7 @@ module Flare
       "Flare-Environment" => rails_env_name,
       "Content-Type" => "application/json"
     )
-    retries = attributes[:status] == "start" ? 0 : HEARTBEAT_RETRIES
+    retries = HEARTBEAT_RETRIES
     backoff = BackoffPolicy.new(min_timeout_ms: 500, max_timeout_ms: 1_000, multiplier: 2, randomization_factor: 0.2)
     loop do
       problem = begin

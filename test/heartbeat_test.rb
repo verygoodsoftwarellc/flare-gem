@@ -33,14 +33,14 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
-  def test_reports_the_start_and_how_long_the_block_took_and_returns_result
+  def test_reports_how_long_the_block_took_and_returns_result
     with_transport do
       result = Flare.heartbeat("Backup", every_minutes: 60, grace_minutes: 2) do
-        assert_equal ["start"], @requests.map { |request| request[1]["status"] }
+        assert_empty @requests
         :done
       end
       assert_equal :done, result
-      url, data, headers, timeout = @requests.fetch(1)
+      url, data, headers, timeout = @requests.sole
       assert_equal "https://example.test/api/heartbeats", url
       assert_kind_of Integer, data.delete("duration_ms")
       assert_equal({"name" => "Backup", "every_minutes" => 60, "grace_minutes" => 2}, data)
@@ -62,27 +62,27 @@ class HeartbeatTest < Minitest::Test
   def test_an_early_return_from_the_block_still_ends_the_run
     with_transport do
       assert_equal :skipped, guarded_job(false)
-      assert_equal ["start", nil], @requests.map { |request| request[1]["status"] }
+      assert_equal [nil], @requests.map { |request| request[1]["status"] }
       assert_kind_of Integer, @requests.last[1]["duration_ms"]
       assert_equal :ran, guarded_job(true)
-      assert_equal 4, @requests.size
+      assert_equal 2, @requests.size
     end
   end
 
-  def test_an_interrupt_sends_no_final_beat
+  def test_an_interrupt_sends_no_beat
     with_transport do
       assert_raises(Interrupt) { Flare.heartbeat("Backup") { raise Interrupt } }
-      assert_equal ["start"], @requests.map { |request| request[1]["status"] }
+      assert_empty @requests
     end
   end
 
-  def test_a_killed_thread_sends_no_final_beat
+  def test_a_killed_thread_sends_no_beat
     with_transport do
       entered = Queue.new
       thread = Thread.new { Flare.heartbeat("Backup") { entered << true; sleep } }
       entered.pop
       thread.kill.join
-      assert_equal ["start"], @requests.map { |request| request[1]["status"] }
+      assert_empty @requests
     end
   end
 
@@ -106,10 +106,10 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
-  def test_gives_up_after_two_retries_and_never_retries_a_start_or_a_4xx
+  def test_gives_up_after_two_retries_and_never_retries_a_4xx
     with_transport("503") do
       assert_equal :done, Flare.heartbeat("Backup") { :done }
-      assert_equal ["start", nil, nil, nil], @requests.map { |request| request[1]["status"] }
+      assert_equal [nil, nil, nil], @requests.map { |request| request[1]["status"] }
     end
     @requests.clear
     with_transport("422") do
@@ -154,10 +154,9 @@ class HeartbeatTest < Minitest::Test
   def test_job_failure_reports_a_failure_and_propagates
     with_transport do
       assert_raises(ArgumentError) { Flare.heartbeat("Backup") { raise ArgumentError, "bad input" } }
-      assert_equal [
-        {"name" => "Backup", "status" => "start"},
-        {"name" => "Backup", "status" => "fail", "message" => "ArgumentError: bad input"}
-      ], @requests.map { |request| request[1] }
+      data = @requests.sole[1]
+      assert_kind_of Integer, data.delete("duration_ms")
+      assert_equal({"name" => "Backup", "status" => "fail", "message" => "ArgumentError: bad input"}, data)
     end
   end
 
