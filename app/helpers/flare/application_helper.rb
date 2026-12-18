@@ -3,6 +3,8 @@
 module Flare
   module ApplicationHelper
     def span_category(span)
+      return "http" if Storage::SQLite.http_client_span?(span)
+
       name = span[:name].to_s.downcase
       case name
       when /sql\.active_record/, /mysql/, /postgres/, /sqlite/
@@ -11,8 +13,6 @@ module Flare
         "cache"
       when /render/, /view/
         "view"
-      when /http/, /net_http/, /faraday/
-        "http"
       when /mail/
         "mailer"
       when /job/, /active_job/

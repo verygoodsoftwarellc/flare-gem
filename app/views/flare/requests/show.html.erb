@@ -304,6 +304,7 @@
   const spansData = <%= @child_spans.map { |span|
     {
       name: span[:name],
+      category: span_category(span),
       duration_ms: span[:duration_ms],
       offset_ms: (span[:start_timestamp] - root_start) / 1_000_000.0,
       bookkeeping: bookkeeping_query?(span),
@@ -315,18 +316,6 @@
     if (ms === null || ms === undefined) return '0ms';
     if (ms >= 1000) return (ms / 1000).toFixed(2) + 's';
     return ms.toFixed(2) + 'ms';
-  }
-
-  function getSpanCategory(name) {
-    name = (name || '').toLowerCase();
-    if (name.includes('sql') || name.includes('mysql') || name.includes('postgres') || name.includes('sqlite')) return 'sql';
-    if (name.includes('cache')) return 'cache';
-    if (name.includes('render') || name.includes('view')) return 'view';
-    if (name.includes('http') || name.includes('net_http') || name.includes('faraday')) return 'http';
-    if (name.includes('mail')) return 'mailer';
-    if (name.includes('job') || name.includes('active_job')) return 'job';
-    if (name.includes('action_controller') || name.includes('process_action')) return 'controller';
-    return 'other';
   }
 
   function copyForAI() {
@@ -350,7 +339,7 @@
 
     // Count and rank the app's queries the way flare requests does, so
     // schema lookups and BEGIN/COMMIT don't pass for slow app queries.
-    const sqlSpans = spansData.filter(function(s) { return getSpanCategory(s.name) === 'sql' && !s.bookkeeping; });
+    const sqlSpans = spansData.filter(function(s) { return s.category === 'sql' && !s.bookkeeping; });
     if (sqlSpans.length > 0) {
       const sqlTotalMs = sqlSpans.reduce(function(sum, s) { return sum + (s.duration_ms || 0); }, 0);
       const bookkeepingCount = spansData.filter(function(s) { return s.bookkeeping; }).length;
@@ -370,7 +359,7 @@
       }
     }
 
-    const viewSpans = spansData.filter(function(s) { return getSpanCategory(s.name) === 'view'; });
+    const viewSpans = spansData.filter(function(s) { return s.category === 'view'; });
     if (viewSpans.length > 0) {
       const viewTotalMs = viewSpans.reduce(function(sum, s) { return sum + (s.duration_ms || 0); }, 0);
       output.push('- **Views:** ' + viewSpans.length + ' renders, ' + formatDuration(viewTotalMs) + ' total');
@@ -387,7 +376,7 @@
       let name = span.name;
       let extra = '';
 
-      const category = getSpanCategory(span.name);
+      const category = span.category;
       if (category === 'sql' && props['db.statement']) {
         name = 'SQL';
         extra = props['db.statement'];
