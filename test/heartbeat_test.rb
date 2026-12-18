@@ -160,6 +160,13 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
+  def test_a_failure_with_invalid_utf8_in_its_message_still_beats
+    with_transport do
+      assert_raises(RuntimeError) { Flare.heartbeat("Backup") { raise "bad byte: \xFF".dup.force_encoding("UTF-8") } }
+      assert_equal "fail", @requests.sole[1]["status"]
+    end
+  end
+
   def test_disabled_and_transport_failures_leave_the_job_alone
     with_transport do
       @config.metrics_enabled = false

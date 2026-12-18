@@ -64,7 +64,7 @@ module Flare
       yield
     rescue => error
       raised = true
-      send_heartbeat(name: name, status: "fail", duration_ms: elapsed_ms.call, message: "#{error.class}: #{error.message}"[0, 255], **schedule)
+      send_heartbeat(name: name, status: "fail", duration_ms: elapsed_ms.call, message: "#{error.class}: #{error.message}".scrub[0, 255], **schedule)
       raise
     rescue Exception
       raised = true
