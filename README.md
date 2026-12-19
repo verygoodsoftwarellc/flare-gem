@@ -189,7 +189,7 @@ Flare.heartbeat("Backup", every_minutes: 1440, grace_minutes: 15) { run_backup }
 Flare.heartbeat("Digest", cron: "0 9 * * 1-5", time_zone: "America/New_York") { send_digest }
 ```
 
-In an existing Flare environment with Heartbeats available, the first beat registers the schedule. Without `grace_minutes:`, a run is missed after a tenth of the time between runs, from a minute to an hour. Later beats leave it alone. Edit it under Running Smoothly → Heartbeats. To watch for a missing first run, create the heartbeat there first.
+In an existing Flare environment with Heartbeats available, the first beat registers the schedule. Without `grace_minutes:`, a run is missed once it is a tenth of the time between runs late (for a cron, the shortest gap among its next few runs), from a minute to an hour. Later beats leave it alone. Edit it under Running Smoothly → Heartbeats. To watch for a missing first run, create the heartbeat there first.
 
 For a job that signals success explicitly, call `Flare.heartbeat("Backup")` after success. This returns true on receipt and false if disabled or delivery fails. The block form returns the job result. Each beat is one synchronous POST through the configured metrics transport with two-second open, read and write timeout settings, one per run. A beat is retried twice, half a second then a second apart, after a connection error or 5xx; a 4xx is not. A failed beat never fails the job. It sends the job name, the status (ok or fail), the duration, the exception's class and message, and any schedule options with the usual project, environment and client headers.
 
