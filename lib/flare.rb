@@ -5,6 +5,8 @@ require_relative "flare/configuration"
 
 require "opentelemetry/sdk"
 
+require "json"
+require_relative "flare/http_transport"
 require_relative "flare/client_headers"
 require_relative "flare/source_location"
 require_relative "flare/metric_key"
@@ -44,6 +46,80 @@ module Flare
   def configure
     yield(configuration) if block_given?
   end
+
+  # Tells Flare a scheduled job ran. With a block, it reports how long the
+  # block took, and whether it raised (then re-raises). Schedule
+  # options make the heartbeat on its first beat; later beats leave it alone.
+  def heartbeat(name, every_minutes: nil, cron: nil, time_zone: nil, grace_minutes: nil)
+    schedule = { every_minutes: every_minutes, cron: cron, time_zone: time_zone, grace_minutes: grace_minutes }
+    return send_heartbeat(name: name, **schedule) unless block_given?
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    elapsed_ms = -> { ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round }
+    raised = false
+    # The run's beat goes in ensure so a `return`, `break` or `next` out of
+    # the block still counts as a run. An Interrupt, exit or killed thread
+    # sends nothing. A killed Fiber looks like a return here, so it counts.
+    begin
+      yield
+    rescue => error
+      raised = true
+      send_heartbeat(name: name, status: "fail", duration_ms: elapsed_ms.call, message: "#{error.class}: #{error.message}"[0, 255].scrub, **schedule)
+      raise
+    rescue Exception
+      raised = true
+      raise
+    ensure
+      if !raised && Thread.current.status != "aborting"
+        send_heartbeat(name: name, duration_ms: elapsed_ms.call, **schedule)
+      end
+    end
+  end
+
+  # A lost beat looks like a missed run, so it gets two more tries after a
+  # connection error or 5xx.
+  HEARTBEAT_RETRIES = 2
+
+  def send_heartbeat(**attributes)
+    return false unless enabled? && configuration.metrics_enabled && configuration.metrics_submission_configured?
+
+    url = "#{configuration.url.chomp('/')}/api/heartbeats"
+    body = JSON.generate(attributes.compact)
+    headers = ClientHeaders.to_h.merge(
+      "Authorization" => "Bearer #{configuration.key}",
+      "Flare-Project" => service_name_for_app,
+      "Flare-Environment" => rails_env_name,
+      "Content-Type" => "application/json"
+    )
+    retries = HEARTBEAT_RETRIES
+    backoff = BackoffPolicy.new(min_timeout_ms: 500, max_timeout_ms: 1_000, multiplier: 2, randomization_factor: 0.2)
+    loop do
+      problem = begin
+        code = untraced { HttpTransport.new.post(url, body, headers, timeout: 2) }.code
+        return true if code == "204"
+
+        unless code.start_with?("5")
+          message = "Heartbeat returned HTTP #{code}"
+          code.start_with?("4") ? warn("[Flare] #{message}") : log(message)
+          return false
+        end
+        "returned HTTP #{code}"
+      rescue StandardError => error
+        "failed (#{error.class})"
+      end
+
+      if retries.zero?
+        log("Heartbeat #{problem}")
+        return false
+      end
+      retries -= 1
+      sleep(backoff.next_interval / 1000.0)
+    end
+  rescue StandardError => error
+    log("Heartbeat failed (#{error.class})")
+    false
+  end
+  private_class_method :send_heartbeat
 
   def enabled?
     configuration.enabled
