@@ -69,6 +69,41 @@ class SystemMetricsReporterTest < Minitest::Test
     assert_nil value("cpu", "throttled_pct")
   end
 
+  def test_long_names_are_cut_to_what_ingest_takes
+    reporter = Flare::SystemMetrics::Reporter.new(api_key: "key", hostname: "h" * 150, reader: @reader, lock: @lock)
+    @reader.disks = [Reader::Disk.new(mount: "/" + "m" * 300, used: 1, total: 2)]
+
+    reporter.record(@storage, bucket: BUCKET)
+
+    key = @storage.drain.keys.first
+    assert_equal 100, key.service.length
+    assert_equal 255, key.target.length
+  end
+
+  def test_a_blank_hostname_is_unknown
+    reporter = Flare::SystemMetrics::Reporter.new(api_key: "key", hostname: "", reader: @reader, lock: @lock)
+    @reader.memory = Reader::Usage.new(used: 1, total: 2)
+
+    reporter.record(@storage, bucket: BUCKET)
+
+    assert_equal "unknown", @storage.drain.keys.first.service
+  end
+
+  def test_two_apps_sharing_a_key_on_one_host_each_report
+    key = "shared-#{Process.pid}-#{rand(1_000_000)}"
+    first = Flare::SystemMetrics::Reporter.new(api_key: key, hostname: "h", destination: "shop/production", reader: @reader)
+    second = Flare::SystemMetrics::Reporter.new(api_key: key, hostname: "h", destination: "blog/production", reader: @reader)
+    @reader.memory = Reader::Usage.new(used: 1, total: 2)
+    first_storage = Flare::MetricStorage.new
+    second_storage = Flare::MetricStorage.new
+
+    first.record(first_storage, bucket: BUCKET)
+    second.record(second_storage, bucket: BUCKET)
+
+    refute first_storage.empty?
+    refute second_storage.empty?
+  end
+
   def test_cpu_caps_at_100_percent
     @reader.cpu = Reader::Cpu.new(busy: 0, total: 0, cores: 1)
     @reporter.record(@storage, bucket: BUCKET)

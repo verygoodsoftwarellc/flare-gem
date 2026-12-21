@@ -127,6 +127,16 @@ class SystemMetricsReaderTest < Minitest::Test
     assert_equal 3, reader.cpu.cores
   end
 
+  def test_cgroup_v2_a_cpuset_tighter_than_the_quota_wins
+    host_cpus 8
+    cgroup_v2
+    write "sys/fs/cgroup/cpu.max", "400000 100000"
+    write "sys/fs/cgroup/cpuset.cpus.effective", "0-1"
+    write "sys/fs/cgroup/cpu.stat", "usage_usec 10\n"
+
+    assert_equal 2, reader.cpu.cores
+  end
+
   def test_cgroup_v2_cpu_without_any_limit_is_the_host
     host_cpus 4
     cgroup_v2

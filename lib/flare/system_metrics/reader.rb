@@ -75,20 +75,21 @@ module Flare
           periods: stat["nr_periods"], throttled: stat["nr_throttled"])
       end
 
+      # The tighter of the quota and the cpuset: a 4-core quota on a 2-core
+      # cpuset only ever gets 2.
       def v2_cpu_limit
         quota, period = read(v2_file("cpu.max"))&.split
-        return quota.to_f / period.to_f if quota && quota != "max" && period.to_f.positive?
-
-        cpuset_cores(read(v2_file("cpuset.cpus.effective")))
+        quota_cores = quota.to_f / period.to_f if quota && quota != "max" && period.to_f.positive?
+        [quota_cores, cpuset_cores(read(v2_file("cpuset.cpus.effective")))].compact.min
       end
 
       # cfs_quota_us is -1 without a quota.
       def v1_cpu_limit
         quota = read_int(v1_file("cpu", "cpu.cfs_quota_us"))
         period = read_int(v1_file("cpu", "cpu.cfs_period_us"))
-        return quota.to_f / period if quota&.positive? && period&.positive?
-
-        cpuset_cores(read(v1_file("cpuset", "cpuset.effective_cpus")) || read(v1_file("cpuset", "cpuset.cpus")))
+        quota_cores = quota.to_f / period if quota&.positive? && period&.positive?
+        cpuset = cpuset_cores(read(v1_file("cpuset", "cpuset.effective_cpus")) || read(v1_file("cpuset", "cpuset.cpus")))
+        [quota_cores, cpuset].compact.min
       end
 
       # "0-3,8" is 5 cores.

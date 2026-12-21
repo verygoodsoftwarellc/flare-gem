@@ -31,7 +31,8 @@ module Flare
 
     private
 
-    # What this machine would send as system metrics, so a run on a server
+    # What this machine would send as system metrics with default settings
+    # (the doctor doesn't load the app's initializer), so a run on a server
     # shows it's readable there. Informational: it never fails the doctor.
     def show_system_metrics
       config = Configuration.new
@@ -46,7 +47,7 @@ module Flare
       if parts.empty?
         puts "  #{warn_mark} System metrics: nothing readable on this machine"
       else
-        puts "  #{checkmark} System metrics for #{config.hostname}: #{parts.join(", ")}"
+        puts "  #{checkmark} System metrics for #{config.hostname}: #{parts.join(", ")} (default settings)"
       end
     rescue StandardError
       puts "  #{warn_mark} System metrics: couldn't read this machine"

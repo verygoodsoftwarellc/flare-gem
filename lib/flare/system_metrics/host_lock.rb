@@ -8,24 +8,31 @@ module Flare
     # flock on a file in the tmp dir. The kernel drops the lock when that
     # process exits, however it exits, and the next process to ask takes over.
     #
-    # The file name includes a digest of the API key, so two apps (or two
-    # environments) sharing a host each report to their own environment.
-    # Containers have their own tmp dir, so each reports itself.
+    # The file name is a digest of where the metrics go (key, project,
+    # environment), so two apps sharing a host each report to their own
+    # environment. Containers have their own tmp dir, so each reports itself.
     class HostLock
-      def initialize(name, dir: Dir.tmpdir)
-        @path = File.join(dir, "flare-system-metrics-#{name}.lock")
+      def initialize(name, dir: nil)
+        @name = name
+        @dir = dir
         @pid = Process.pid
         @file = nil
       end
 
       # Whether this process reports, taking the lock if it's free. A lock
-      # that can't be made (read-only tmp) lets every process report: the
-      # server averages samples, so that costs requests, not correctness.
+      # that can't be made (no writable tmp dir, a file someone else owns)
+      # lets every process report: the server averages samples, so that
+      # costs requests, not correctness.
+      #
+      # Owner-only and opened non-blocking, so another local user can't hold
+      # it to silence us, and a FIFO left at the path can't hang the flush.
       def held?
         detect_fork
         return true if @file && still_ours?
 
-        file = File.open(@path, File::RDONLY | File::CREAT, 0o644)
+        file = File.open(path, File::RDONLY | File::CREAT | File::NONBLOCK, 0o600)
+        return file.close || true unless file.stat.file?
+
         if file.flock(File::LOCK_EX | File::LOCK_NB)
           @file = file
           true
@@ -33,7 +40,7 @@ module Flare
           file.close
           false
         end
-      rescue SystemCallError, IOError
+      rescue SystemCallError, IOError, ArgumentError
         true
       end
 
@@ -47,8 +54,14 @@ module Flare
       # A tmp cleaner that deletes the file leaves this process locking a
       # file nobody else can find, so a second process would lock a new one
       # and both would report.
+      # Dir.tmpdir raises without a writable tmp dir, so it's asked here,
+      # inside held?'s rescue, never while the app boots.
+      def path
+        @path ||= File.join(@dir || Dir.tmpdir, "flare-system-metrics-#{@name}.lock")
+      end
+
       def still_ours?
-        return true if File.stat(@path).ino == @file.stat.ino
+        return true if File.stat(path).ino == @file.stat.ino
 
         release
         false

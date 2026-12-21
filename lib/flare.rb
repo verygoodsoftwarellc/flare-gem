@@ -521,6 +521,7 @@ module Flare
     @system_metrics_reporter ||= SystemMetrics::Reporter.new(
       api_key: configuration.key,
       hostname: configuration.hostname,
+      destination: "#{service_name_for_app}/#{rails_env_name}",
       # Heroku's /proc/stat is a host shared with other customers' dynos.
       reader: SystemMetrics::Reader.new(disk_paths: configuration.system_metrics_disks, host_cpu: !ENV.key?("DYNO"))
     )

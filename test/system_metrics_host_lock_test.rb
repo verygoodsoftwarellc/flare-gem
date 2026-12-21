@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "minitest/mock"
 require "flare/system_metrics/host_lock"
 
 class SystemMetricsHostLockTest < Minitest::Test
@@ -58,6 +59,24 @@ class SystemMetricsHostLockTest < Minitest::Test
 
     assert first.held?
     refute lock("a").held?, "the holder relocks the new file, so nobody else takes it"
+  end
+
+  def test_no_writable_tmp_dir_never_raises_and_reports
+    Dir.stub(:tmpdir, -> { raise ArgumentError, "could not find a temporary directory" }) do
+      assert Flare::SystemMetrics::HostLock.new("a").held?
+    end
+  end
+
+  def test_a_fifo_at_the_path_does_not_hang
+    File.mkfifo(File.join(@dir, "flare-system-metrics-a.lock"))
+
+    assert lock("a").held?
+  end
+
+  def test_the_lock_file_is_owner_only
+    lock("a").held?
+
+    assert_equal 0o600, File.stat(File.join(@dir, "flare-system-metrics-a.lock")).mode & 0o777
   end
 
   def test_lock_that_cannot_be_made_lets_the_process_report

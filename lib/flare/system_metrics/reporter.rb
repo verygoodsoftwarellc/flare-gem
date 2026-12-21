@@ -25,10 +25,18 @@ module Flare
     class Reporter
       NAMESPACE = "system"
 
-      def initialize(api_key:, hostname:, reader: Reader.new, lock: nil)
-        @hostname = hostname
+      # Ingest rejects a whole flush over one service past 100 characters or
+      # a target past 255, request metrics and all, so long names are cut.
+      MAX_HOSTNAME = 100
+      MAX_TARGET = 255
+
+      # destination: what else besides the key says where metrics go (the
+      # project and environment), so two apps sharing a key and a host each
+      # get their own reporter.
+      def initialize(api_key:, hostname:, destination: nil, reader: Reader.new, lock: nil)
+        @hostname = hostname.to_s.empty? ? "unknown" : hostname.to_s[0, MAX_HOSTNAME]
         @reader = reader
-        @lock = lock || HostLock.new(Digest::SHA256.hexdigest(api_key.to_s)[0, 16])
+        @lock = lock || HostLock.new(Digest::SHA256.hexdigest([api_key, destination].join("\0"))[0, 16])
         @previous_cpu = nil
         @mutex = Mutex.new
       end
@@ -85,7 +93,7 @@ module Flare
       end
 
       def gauge(storage, bucket, target, operation, value)
-        key = MetricKey.new(bucket: bucket, namespace: NAMESPACE, service: @hostname, target: target, operation: operation)
+        key = MetricKey.new(bucket: bucket, namespace: NAMESPACE, service: @hostname, target: target[0, MAX_TARGET], operation: operation)
         storage.add(key, count: 1, sum_ms: value.to_i)
       end
     end
