@@ -388,6 +388,12 @@ class DoctorCommandTest < Minitest::Test
     assert_includes out, "looks good"
   end
 
+  def test_shows_what_this_machine_would_send_as_system_metrics
+    out, = capture_io { Flare::DoctorCommand.new.run }
+
+    assert_match(/System metrics for .+: .*disk \/ \d+%/, out)
+  end
+
   # The rule a new Rails app's .gitignore has.
   def test_accepts_env_rule_from_a_new_rails_app
     File.write(File.join(@dir, ".env"), "FLARE_KEY=test_key\n")
