@@ -40,7 +40,7 @@ module Flare
       reader = SystemMetrics::Reader.new(disk_paths: config.system_metrics_disks)
       parts = []
       memory, = reader.memory_and_swap
-      parts << "memory #{usage_percent(memory)} of #{gigabytes(memory.total)}" if memory
+      parts << "memory #{usage_percent(memory)} of #{size_label(memory.total)}" if memory
       reader.disks.each { |disk| parts << "disk #{disk.mount} #{usage_percent(disk)}" }
 
       if parts.empty?
@@ -56,7 +56,10 @@ module Flare
       "#{(usage.used * 100.0 / usage.total).round}%"
     end
 
-    def gigabytes(bytes)
+    # "512 MB", "1.5 GB".
+    def size_label(bytes)
+      return "#{(bytes / 1024.0**2).round} MB" if bytes < 1024**3
+
       "#{(bytes / 1024.0**3).round(1).to_s.delete_suffix(".0")} GB"
     end
 
