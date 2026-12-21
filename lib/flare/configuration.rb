@@ -32,6 +32,14 @@ module Flare
     attr_accessor :tracing_poll_interval  # seconds between /api/rules polls (default: 30)
     attr_accessor :tracing_max_queue      # max traced spans buffered per process
 
+    # CPU, memory, swap and disk use of the host (or container) each metrics
+    # flush, sent by one process per host. Paths whose disks are reported
+    # default to / and the app's root. Hostname is what the host is called
+    # in Flare: FLARE_HOSTNAME, else Heroku's DYNO, else the system's.
+    attr_accessor :system_metrics_enabled
+    attr_writer :system_metrics_disks
+    attr_accessor :hostname
+
     # Metrics HTTP submission settings
     attr_accessor :url        # URL of the Flare metrics service
     attr_accessor :key        # API key for authentication
@@ -110,6 +118,9 @@ module Flare
       @tracing_enabled = !rails_test?
       @tracing_poll_interval = 30  # seconds
       @tracing_max_queue = 5_000
+      @system_metrics_enabled = true
+      @system_metrics_disks = nil
+      @hostname = ENV["FLARE_HOSTNAME"]
 
       # Metrics HTTP submission defaults
       @url = ENV.fetch("FLARE_URL", credentials_url || DEFAULT_URL)
@@ -134,6 +145,10 @@ module Flare
     # Tracing reuses the same endpoint + key as metrics.
     def tracing_submission_configured?
       @tracing_enabled && metrics_submission_configured?
+    end
+
+    def system_metrics_disks
+      @system_metrics_disks || ["/", app_root].compact.uniq
     end
 
     def database_path
@@ -193,6 +208,12 @@ module Flare
     def credentials_url
       return nil unless defined?(Rails) && Rails.application&.credentials
       Rails.application.credentials.dig(:flare, :url)
+    rescue StandardError
+      nil
+    end
+
+    def app_root
+      defined?(Rails) && Rails.respond_to?(:root) && Rails.root ? Rails.root.to_s : Dir.pwd
     rescue StandardError
       nil
     end

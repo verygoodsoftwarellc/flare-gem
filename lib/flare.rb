@@ -503,7 +503,7 @@ module Flare
         storage: @metric_storage,
         submitter: submitter,
         interval: configuration.metrics_flush_interval,
-        health_reporters: [@trace_health_reporter, error_tracker].compact
+        health_reporters: [@trace_health_reporter, error_tracker, system_metrics_reporter].compact
       )
       @metric_flusher.start
       log "Metrics flusher started (interval=#{configuration.metrics_flush_interval}s)"
@@ -512,6 +512,16 @@ module Flare
     else
       log "Metrics submission not configured (missing url or key)"
     end
+  end
+
+  def system_metrics_reporter
+    return unless configuration.system_metrics_enabled
+
+    @system_metrics_reporter ||= SystemMetrics::Reporter.new(
+      api_key: configuration.key,
+      hostname: configuration.hostname,
+      reader: SystemMetrics::Reader.new(disk_paths: configuration.system_metrics_disks)
+    )
   end
 
   # Payload transformers for different notification types
