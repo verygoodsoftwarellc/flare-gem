@@ -2,7 +2,8 @@
 
 require_relative "output"
 require_relative "project"
-require_relative "../system_metrics/reporter"
+require_relative "../configuration"
+require_relative "../system_metrics/reader"
 
 module Flare
   class DoctorCommand
@@ -33,18 +34,19 @@ module Flare
     # What this machine would send as system metrics, so a run on a server
     # shows it's readable there. Informational: it never fails the doctor.
     def show_system_metrics
-      reader = SystemMetrics::Reader.new(disk_paths: ["/", Dir.pwd])
+      config = Configuration.new
+      return puts("  #{warn_mark} System metrics are off (FLARE_SYSTEM_METRICS=0)") unless config.system_metrics_enabled
+
+      reader = SystemMetrics::Reader.new(disk_paths: config.system_metrics_disks)
       parts = []
-      if (memory = reader.memory)
-        parts << "memory #{usage_percent(memory)} of #{gigabytes(memory.total)}"
-      end
+      memory, = reader.memory_and_swap
+      parts << "memory #{usage_percent(memory)} of #{gigabytes(memory.total)}" if memory
       reader.disks.each { |disk| parts << "disk #{disk.mount} #{usage_percent(disk)}" }
-      host = ENV["FLARE_HOSTNAME"].to_s.empty? ? SystemMetrics::Reporter.default_hostname : ENV["FLARE_HOSTNAME"]
 
       if parts.empty?
         puts "  #{warn_mark} System metrics: nothing readable on this machine"
       else
-        puts "  #{checkmark} System metrics for #{host}: #{parts.join(", ")}"
+        puts "  #{checkmark} System metrics for #{config.hostname}: #{parts.join(", ")}"
       end
     rescue StandardError
       puts "  #{warn_mark} System metrics: couldn't read this machine"

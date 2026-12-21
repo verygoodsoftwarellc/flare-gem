@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "digest"
-require "socket"
 
 require_relative "../metric_key"
 require_relative "host_lock"
@@ -19,37 +18,26 @@ module Flare
     # reporting processes) it got.
     #
     #   used_pct     percent used, in hundredths (8_550 is 85.5%)
-    #   used_bytes   bytes used (memory, swap, disk)
-    #   total_bytes  the limit or size those are out of
+    #   total_bytes  the limit or size it's out of (memory, swap, disk)
     #   millicores   CPU it may use (1_500 is 1.5 cores)
     #   throttled_pct  share of CPU quota periods the container was held
     #                  back in, in hundredths (containers with a quota only)
     class Reporter
       NAMESPACE = "system"
 
-      def initialize(api_key:, hostname: nil, reader: Reader.new, lock: nil)
-        @hostname = hostname || self.class.default_hostname
+      def initialize(api_key:, hostname:, reader: Reader.new, lock: nil)
+        @hostname = hostname
         @reader = reader
         @lock = lock || HostLock.new(Digest::SHA256.hexdigest(api_key.to_s)[0, 16])
         @previous_cpu = nil
-        @pid = Process.pid
         @mutex = Mutex.new
       end
 
-      # Heroku's hostname is a random id per dyno boot; DYNO ("web.1") is
-      # the name people know and survives restarts. Render's is a pod name
-      # that changes each deploy.
-      HOSTNAME_VARIABLES = %w[DYNO RENDER_INSTANCE_ID].freeze
-
-      def self.default_hostname
-        HOSTNAME_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || Socket.gethostname
-      rescue StandardError
-        "unknown"
-      end
-
+      # A forked child never holds its parent's lock (HostLock), so it starts
+      # over at a lock check; CPU counters are machine-wide, so a reading
+      # from before a fork still compares.
       def record(storage, bucket: Time.now.utc)
         @mutex.synchronize do
-          detect_fork
           unless @lock.held?
             @previous_cpu = nil
             return
@@ -57,8 +45,9 @@ module Flare
 
           bucket = Time.utc(bucket.year, bucket.month, bucket.day, bucket.hour, bucket.min, 0)
           record_cpu(storage, bucket)
-          record_usage(storage, bucket, "memory", @reader.memory)
-          record_usage(storage, bucket, "swap", @reader.swap)
+          memory, swap = @reader.memory_and_swap
+          record_usage(storage, bucket, "memory", memory)
+          record_usage(storage, bucket, "swap", swap)
           @reader.disks.each { |disk| record_usage(storage, bucket, "disk:#{disk.mount}", disk) }
         end
       end
@@ -92,20 +81,12 @@ module Flare
 
         used = usage.used.clamp(0, usage.total)
         gauge(storage, bucket, target, "used_pct", used * 10_000 / usage.total)
-        gauge(storage, bucket, target, "used_bytes", used)
         gauge(storage, bucket, target, "total_bytes", usage.total)
       end
 
       def gauge(storage, bucket, target, operation, value)
         key = MetricKey.new(bucket: bucket, namespace: NAMESPACE, service: @hostname, target: target, operation: operation)
         storage.add(key, count: 1, sum_ms: value.to_i)
-      end
-
-      def detect_fork
-        return if @pid == Process.pid
-
-        @pid = Process.pid
-        @previous_cpu = nil
       end
     end
   end

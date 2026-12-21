@@ -157,8 +157,9 @@ Flare.configure do |config|
   # Paths whose disks are reported (default: / and your app's root)
   config.system_metrics_disks = ["/", "/data"]
 
-  # What this host is called in Flare (default: FLARE_HOSTNAME, then
-  # Heroku's DYNO, Render's RENDER_INSTANCE_ID, then the system hostname)
+  # What this host is called in Flare, on its system metrics and errors
+  # (default: FLARE_HOSTNAME, then Heroku's DYNO, Render's
+  # RENDER_INSTANCE_ID, then the system hostname)
   config.hostname = "web-1"
 end
 ```

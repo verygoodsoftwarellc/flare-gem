@@ -38,7 +38,7 @@ class SystemMetricsReaderTest < Minitest::Test
   def test_host_memory_uses_mem_available
     meminfo total: 16 * GIB, free: 1 * GIB, available: 12 * GIB
 
-    memory = reader.memory
+    memory = reader.memory_and_swap.first
 
     assert_equal 16 * GIB, memory.total
     assert_equal 4 * GIB, memory.used
@@ -47,7 +47,7 @@ class SystemMetricsReaderTest < Minitest::Test
   def test_host_memory_without_mem_available_counts_cache_as_free
     write "proc/meminfo", "MemTotal: #{16 * 1024 * 1024} kB\nMemFree: #{1024 * 1024} kB\nBuffers: #{1024 * 1024} kB\nCached: #{2 * 1024 * 1024} kB\n"
 
-    assert_equal 12 * GIB, reader.memory.used
+    assert_equal 12 * GIB, reader.memory_and_swap.first.used
   end
 
   def test_cgroup_v2_memory_against_the_limit_without_inactive_file
@@ -57,7 +57,7 @@ class SystemMetricsReaderTest < Minitest::Test
     write "sys/fs/cgroup/memory.current", (1.5 * GIB).to_i.to_s
     write "sys/fs/cgroup/memory.stat", "anon 100\ninactive_file #{(0.5 * GIB).to_i}\nactive_file 10\n"
 
-    memory = reader.memory
+    memory = reader.memory_and_swap.first
 
     assert_equal 2 * GIB, memory.total
     assert_equal 1 * GIB, memory.used
@@ -69,7 +69,7 @@ class SystemMetricsReaderTest < Minitest::Test
     write "sys/fs/cgroup/memory.max", "max"
     write "sys/fs/cgroup/memory.current", GIB.to_s
 
-    assert_equal 64 * GIB, reader.memory.total
+    assert_equal 64 * GIB, reader.memory_and_swap.first.total
   end
 
   def test_cgroup_v1_memory_unlimited_means_host_memory
@@ -77,7 +77,7 @@ class SystemMetricsReaderTest < Minitest::Test
     write "sys/fs/cgroup/memory/memory.limit_in_bytes", "9223372036854771712"
     write "sys/fs/cgroup/memory/memory.usage_in_bytes", GIB.to_s
 
-    assert_equal 64 * GIB, reader.memory.total
+    assert_equal 64 * GIB, reader.memory_and_swap.first.total
   end
 
   def test_cgroup_v1_memory_limit_like_heroku
@@ -86,7 +86,7 @@ class SystemMetricsReaderTest < Minitest::Test
     write "sys/fs/cgroup/memory/memory.usage_in_bytes", (400 * 1024 * 1024).to_s
     write "sys/fs/cgroup/memory/memory.stat", "cache 1\ntotal_inactive_file #{100 * 1024 * 1024}\n"
 
-    memory = reader.memory
+    memory = reader.memory_and_swap.first
 
     assert_equal 512 * 1024 * 1024, memory.total
     assert_equal 300 * 1024 * 1024, memory.used
@@ -98,7 +98,7 @@ class SystemMetricsReaderTest < Minitest::Test
     write "sys/fs/cgroup/memory.max", (16 * GIB).to_s
     write "sys/fs/cgroup/memory.current", GIB.to_s
 
-    assert_equal 8 * GIB, reader.memory.total
+    assert_equal 8 * GIB, reader.memory_and_swap.first.total
   end
 
   def test_cgroup_v2_cpu_quota
@@ -164,7 +164,7 @@ class SystemMetricsReaderTest < Minitest::Test
   def test_host_swap
     write "proc/meminfo", "MemTotal: 1024 kB\nMemAvailable: 512 kB\nSwapTotal: 2048 kB\nSwapFree: 1024 kB\n"
 
-    swap = reader.swap
+    swap = reader.memory_and_swap.last
 
     assert_equal 2048 * 1024, swap.total
     assert_equal 1024 * 1024, swap.used
@@ -173,7 +173,7 @@ class SystemMetricsReaderTest < Minitest::Test
   def test_no_swap_is_nil
     write "proc/meminfo", "MemTotal: 1024 kB\nMemAvailable: 512 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
 
-    assert_nil reader.swap
+    assert_nil reader.memory_and_swap.last
   end
 
   def test_cgroup_v2_swap_under_a_memory_limit
@@ -184,7 +184,7 @@ class SystemMetricsReaderTest < Minitest::Test
     write "sys/fs/cgroup/memory.swap.current", (256 * 1024 * 1024).to_s
     write "sys/fs/cgroup/memory.swap.max", GIB.to_s
 
-    swap = reader.swap
+    swap = reader.memory_and_swap.last
 
     assert_equal 256 * 1024 * 1024, swap.used
     assert_equal GIB, swap.total
@@ -192,8 +192,8 @@ class SystemMetricsReaderTest < Minitest::Test
 
   def test_nothing_readable_is_nil_not_an_error
     assert_nil reader.cpu
-    assert_nil reader.memory
-    assert_nil reader.swap
+    assert_nil reader.memory_and_swap.first
+    assert_nil reader.memory_and_swap.last
   end
 
   def test_disks_use_used_plus_available
@@ -212,7 +212,7 @@ class SystemMetricsReaderTest < Minitest::Test
   private
 
   def reader
-    Flare::SystemMetrics::Reader.new(root: @root, disk_paths: [], host_cpu: true, clock: -> { @now })
+    Flare::SystemMetrics::Reader.new(root: @root, disk_paths: [], clock: -> { @now })
   end
 
   def write(path, content)

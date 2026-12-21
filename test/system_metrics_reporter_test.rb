@@ -14,6 +14,10 @@ class SystemMetricsReporterTest < Minitest::Test
     def initialize
       @disks = []
     end
+
+    def memory_and_swap
+      [memory, swap]
+    end
   end
 
   class FakeLock
@@ -90,7 +94,6 @@ class SystemMetricsReporterTest < Minitest::Test
     @reporter.record(@storage, bucket: BUCKET)
 
     assert_equal 7500, value("memory", "used_pct")
-    assert_equal 750, value("memory", "used_bytes")
     assert_equal 1000, value("memory", "total_bytes")
     assert_equal 9500, value("disk:/", "used_pct")
     assert_nil value("swap", "used_pct")
@@ -126,13 +129,6 @@ class SystemMetricsReporterTest < Minitest::Test
     @reporter.record(@storage, bucket: BUCKET)
 
     assert_nil value("cpu", "used_pct")
-  end
-
-  def test_heroku_dyno_name_is_the_hostname
-    ENV["DYNO"] = "web.2"
-    assert_equal "web.2", Flare::SystemMetrics::Reporter.default_hostname
-  ensure
-    ENV.delete("DYNO")
   end
 
   private

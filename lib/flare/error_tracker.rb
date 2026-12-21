@@ -249,7 +249,7 @@ module Flare
           operation: operation,
           occurred_at: now,
           revision: revision,
-          host: ClientHeaders.hostname,
+          host: Flare.configuration.hostname,
           hex_trace_id: trace_id,
           route: route_for(controller, span),
           params: param_names,

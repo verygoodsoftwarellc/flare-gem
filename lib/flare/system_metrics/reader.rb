@@ -6,10 +6,10 @@ module Flare
   module SystemMetrics
     # Reads what the machine this process runs on is using, from procfs and
     # cgroup files under `root` (tests point it at a fixture tree). Under a
-    # CPU or memory limit (a container, a systemd MemoryMax=) the numbers are
-    # against that limit, since that's what the process gets throttled or
-    # OOM-killed at; otherwise they're the whole host's. Anything it can't
-    # read is left out, never raised.
+    # CPU or memory limit (a container) the numbers are against that limit,
+    # since that's what the process gets throttled or OOM-killed at; otherwise
+    # they're the whole host's. Anything it can't read is left out, never
+    # raised.
     class Reader
       Cpu = Struct.new(:busy, :total, :cores, :periods, :throttled, keyword_init: true)
       Usage = Struct.new(:used, :total, keyword_init: true)
@@ -19,13 +19,14 @@ module Flare
       UNLIMITED = 2**62
       DF_TIMEOUT = 2
 
-      # On Heroku /proc/stat is a host shared with other customers' dynos,
-      # so without a cgroup quota there's no CPU number worth sending.
-      def initialize(root: "/", disk_paths: ["/"], host_cpu: !ENV.key?("DYNO"), clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC, :microsecond) })
+      # host_cpu: false where /proc/stat is a host shared with strangers
+      # (Heroku), so only a cgroup quota gives a CPU number worth sending.
+      def initialize(root: "/", disk_paths: ["/"], host_cpu: true, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC, :microsecond) })
         @root = root
         @disk_paths = disk_paths
         @host_cpu = host_cpu
         @clock = clock
+        @v2 = File.exist?(File.join(root, "sys/fs/cgroup/cgroup.controllers"))
         @df_hung = false
       end
 
@@ -35,22 +36,21 @@ module Flare
         cgroup_cpu || (host_cpu if @host_cpu)
       end
 
-      def memory
+      # [memory, swap] from one read of each file. Swap is nil without any,
+      # which is most containers.
+      def memory_and_swap
         meminfo = self.meminfo
-        cgroup_memory(meminfo["MemTotal"]) || host_memory(meminfo)
-      end
-
-      # nil without swap, which is most containers.
-      def swap
-        meminfo = self.meminfo
-        usage = (cgroup_swap(meminfo) if cgroup_memory(meminfo["MemTotal"])) || host_swap(meminfo)
-        usage if usage&.total.to_i.positive?
+        if (memory = cgroup_memory(meminfo["MemTotal"]))
+          swap = cgroup_swap(meminfo["SwapTotal"])
+        else
+          memory = host_memory(meminfo)
+          swap = host_swap(meminfo)
+        end
+        [memory, swap]
       end
 
       def disks
-        return [] if @df_hung
-
-        df(@disk_paths)
+        @df_hung ? [] : df(@disk_paths)
       end
 
       private
@@ -59,12 +59,12 @@ module Flare
       # host, the cgroup's own usage over its share is what matters. Usage is
       # microseconds, so total is wall-clock microseconds times cores.
       def cgroup_cpu
-        if v2?
-          stat = v2_file("cpu.stat")
-          usage = stat_value(stat, "usage_usec")
+        if @v2
+          stat = stat_values(v2_file("cpu.stat"))
+          usage = stat["usage_usec"]
           cores = v2_cpu_limit
         else
-          stat = v1_file("cpu", "cpu.stat")
+          stat = stat_values(v1_file("cpu", "cpu.stat"))
           usage_ns = read_int(v1_file("cpuacct", "cpuacct.usage"))
           usage = usage_ns / 1000 if usage_ns
           cores = v1_cpu_limit
@@ -72,7 +72,7 @@ module Flare
         return unless usage && cores&.positive? && cores < host_cores
 
         Cpu.new(busy: usage, total: (@clock.call * cores).to_i, cores: cores,
-          periods: stat_value(stat, "nr_periods"), throttled: stat_value(stat, "nr_throttled"))
+          periods: stat["nr_periods"], throttled: stat["nr_throttled"])
       end
 
       def v2_cpu_limit
@@ -82,8 +82,9 @@ module Flare
         cpuset_cores(read(v2_file("cpuset.cpus.effective")))
       end
 
+      # cfs_quota_us is -1 without a quota.
       def v1_cpu_limit
-        quota = read_signed_int(v1_file("cpu", "cpu.cfs_quota_us"))
+        quota = read_int(v1_file("cpu", "cpu.cfs_quota_us"))
         period = read_int(v1_file("cpu", "cpu.cfs_period_us"))
         return quota.to_f / period if quota&.positive? && period&.positive?
 
@@ -105,13 +106,11 @@ module Flare
       # idle (the CPU was free to run something else); steal is busy (the
       # hypervisor gave it to someone else).
       def host_cpu
-        line = read("proc/stat")&.lines&.first
+        line = first_line("proc/stat")
         return unless line&.start_with?("cpu ")
 
         fields = line.split.drop(1).first(8).map(&:to_i)
-        idle = fields[3].to_i + fields[4].to_i
-        total = fields.sum
-        Cpu.new(busy: total - idle, total: total, cores: host_cores)
+        Cpu.new(busy: fields.sum - fields[3].to_i - fields[4].to_i, total: fields.sum, cores: host_cores)
       end
 
       def host_cores
@@ -125,21 +124,19 @@ module Flare
       # docker stats show. Cache the kernel can drop isn't what gets a
       # container OOM-killed, and counting it reads near 100% on any
       # container that writes logs or files. A limit at or above the host's
-      # memory isn't a limit.
+      # memory isn't a limit, and without one nothing else is read.
       def cgroup_memory(host_total)
-        if v2?
-          limit = read_int(v2_file("memory.max"))
-          current = read_int(v2_file("memory.current"))
-          inactive = stat_value(v2_file("memory.stat"), "inactive_file")
+        limit_file, current_file, stat_file, inactive_key = if @v2
+          [v2_file("memory.max"), v2_file("memory.current"), v2_file("memory.stat"), "inactive_file"]
         else
-          limit = read_int(v1_file("memory", "memory.limit_in_bytes"))
-          current = read_int(v1_file("memory", "memory.usage_in_bytes"))
-          inactive = stat_value(v1_file("memory", "memory.stat"), "total_inactive_file")
+          [v1_file("memory", "memory.limit_in_bytes"), v1_file("memory", "memory.usage_in_bytes"), v1_file("memory", "memory.stat"), "total_inactive_file"]
         end
-        return unless limit&.positive? && current && limit < UNLIMITED
+        limit = read_int(limit_file)
+        return unless limit&.positive? && limit < UNLIMITED
         return if host_total && limit >= host_total
 
-        Usage.new(used: [current - inactive.to_i, 0].max, total: limit)
+        current = read_int(current_file)
+        Usage.new(used: current - stat_values(stat_file).fetch(inactive_key, 0), total: limit) if current
       end
 
       # MemAvailable counts reclaimable cache as free. MemTotal - MemFree
@@ -149,44 +146,33 @@ module Flare
         return unless total&.positive?
 
         available = meminfo["MemAvailable"] || (meminfo["MemFree"].to_i + meminfo["Buffers"].to_i + meminfo["Cached"].to_i)
-        Usage.new(used: [total - available, 0].max, total: total)
+        Usage.new(used: total - available, total: total)
       end
 
-      def cgroup_swap(meminfo)
-        host_total = meminfo["SwapTotal"]
-        if v2?
+      def cgroup_swap(host_total)
+        if @v2
           used = read_int(v2_file("memory.swap.current"))
           limit = read_int(v2_file("memory.swap.max"))
         else
           memsw = read_int(v1_file("memory", "memory.memsw.usage_in_bytes"))
           usage = read_int(v1_file("memory", "memory.usage_in_bytes"))
-          used = [memsw - usage, 0].max if memsw && usage
+          used = memsw - usage if memsw && usage
           memsw_limit = read_int(v1_file("memory", "memory.memsw.limit_in_bytes"))
           memory_limit = read_int(v1_file("memory", "memory.limit_in_bytes"))
           limit = memsw_limit - memory_limit if memsw_limit && memory_limit && memsw_limit < UNLIMITED
         end
-        return unless used
-
-        Usage.new(used: used, total: [limit, host_total].compact.select(&:positive?).min)
+        total = [limit, host_total].compact.select(&:positive?).min
+        Usage.new(used: used, total: total) if used && total
       end
 
       def host_swap(meminfo)
         total = meminfo["SwapTotal"]
-        Usage.new(used: [total - meminfo["SwapFree"].to_i, 0].max, total: total) if total
+        Usage.new(used: total - meminfo["SwapFree"].to_i, total: total) if total&.positive?
       end
 
       # /proc/meminfo in bytes ("MemTotal:  16384 kB").
       def meminfo
-        (read("proc/meminfo") || "").each_line.with_object({}) do |line, values|
-          name, value = line.split(":", 2)
-          values[name] = value.to_i * 1024 if value
-        end
-      end
-
-      def v2?
-        return @v2 if defined?(@v2)
-
-        @v2 = File.exist?(File.join(@root, "sys/fs/cgroup/cgroup.controllers"))
+        stat_values("proc/meminfo", separator: ":").transform_values { |kb| kb * 1024 }
       end
 
       # The top of the cgroup mount: inside a container that's the
@@ -204,8 +190,12 @@ module Flare
         mounts.map { |mount| "sys/fs/cgroup/#{mount}/#{name}" }.find { |path| File.exist?(File.join(@root, path)) }
       end
 
-      def stat_value(path, name)
-        read(path)&.[](/^#{name} (\d+)/, 1)&.to_i
+      # "name value" lines (cpu.stat, memory.stat) as { name => Integer }.
+      def stat_values(path, separator: " ")
+        (read(path) || "").each_line.with_object({}) do |line, values|
+          name, value = line.split(separator, 2)
+          values[name] = value.to_i if value
+        end
       end
 
       # Used against used + available, the way df's Capacity is: blocks
@@ -215,10 +205,7 @@ module Flare
         paths = paths.map(&:to_s).reject(&:empty?).uniq
         return [] if paths.empty?
 
-        output = run(["df", "-Pk", *paths])
-        return [] unless output
-
-        output.lines.drop(1).filter_map do |line|
+        (run(["df", "-Pk", *paths]) || "").lines.drop(1).filter_map do |line|
           fields = line.split
           next if fields.size < 6
 
@@ -229,37 +216,24 @@ module Flare
       end
 
       # df hangs as long as a dead network mount does, even through SIGKILL,
-      # so after a timeout it's left to finish on its own and never run again.
+      # so after a timeout it's left to finish on its own and never run
+      # again. Its output for a few paths fits the pipe, so it never blocks
+      # writing while we wait.
       def run(command)
         reader, writer = IO.pipe
         pid = Process.spawn(*command, out: writer, err: File::NULL, in: File::NULL)
         writer.close
-        output = +""
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + DF_TIMEOUT
-        loop do
-          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          unless remaining.positive? && reader.wait_readable(remaining)
-            @df_hung = true
-            begin
-              Process.kill("KILL", pid)
-            rescue SystemCallError
-              nil
-            end
-            Process.detach(pid)
-            return
-          end
-          chunk = reader.read_nonblock(4096, exception: false)
-          break if chunk.nil?
-
-          output << chunk if chunk.is_a?(String)
+        unless Process.detach(pid).join(DF_TIMEOUT)
+          @df_hung = true
+          Process.kill("KILL", pid)
+          return
         end
-        Process.wait(pid)
-        output if $?.success? || !output.empty?
+        reader.read
       rescue SystemCallError, IOError
         nil
       ensure
         reader&.close
-        writer&.close unless writer&.closed?
+        writer&.close unless writer.nil? || writer.closed?
       end
 
       def read(path)
@@ -270,15 +244,16 @@ module Flare
         nil
       end
 
-      def read_int(path)
-        value = read(path)
-        Integer(value, 10) if value&.match?(/\A\d+\z/)
+      def first_line(path)
+        File.open(File.join(@root, path), &:gets)
+      rescue SystemCallError, IOError
+        nil
       end
 
-      # cfs_quota_us is -1 without a quota.
-      def read_signed_int(path)
+      # nil for a missing file, "max" or anything else that isn't a number.
+      def read_int(path)
         value = read(path)
-        Integer(value, 10) if value&.match?(/\A-?\d+\z/)
+        Integer(value, 10, exception: false) if value
       end
     end
   end

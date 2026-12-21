@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "client_headers"
 require_relative "http_metrics_config"
 require_relative "revision"
 
@@ -34,13 +35,16 @@ module Flare
 
     # CPU, memory, swap and disk use of the host (or container) each metrics
     # flush, sent by one process per host. Paths whose disks are reported
-    # default to / and the app's root. Hostname is what the host is called
-    # in Flare: FLARE_HOSTNAME, else Heroku's DYNO, else the system's.
-    # FLARE_SYSTEM_METRICS=0 turns them off (flare-cli agent exec sets it,
-    # since it reports the container itself).
+    # default to / and the app's root. FLARE_SYSTEM_METRICS=0 turns them off
+    # (flare-cli agent exec sets it, since it reports the container itself).
     attr_accessor :system_metrics_enabled
     attr_writer :system_metrics_disks
-    attr_accessor :hostname
+    attr_writer :hostname
+
+    # Platform variables that name an instance better than its hostname:
+    # Heroku's is a random id per dyno boot where DYNO ("web.1") is what
+    # people know, and Render's is a pod name that changes each deploy.
+    HOSTNAME_VARIABLES = %w[FLARE_HOSTNAME DYNO RENDER_INSTANCE_ID].freeze
 
     # Metrics HTTP submission settings
     attr_accessor :url        # URL of the Flare metrics service
@@ -122,7 +126,7 @@ module Flare
       @tracing_max_queue = 5_000
       @system_metrics_enabled = ENV["FLARE_SYSTEM_METRICS"] != "0"
       @system_metrics_disks = nil
-      @hostname = ENV["FLARE_HOSTNAME"]
+      @hostname = nil
 
       # Metrics HTTP submission defaults
       @url = ENV.fetch("FLARE_URL", credentials_url || DEFAULT_URL)
@@ -150,7 +154,14 @@ module Flare
     end
 
     def system_metrics_disks
-      @system_metrics_disks || ["/", app_root].compact.uniq
+      @system_metrics_disks || ["/", Revision.app_root].uniq
+    end
+
+    # What this machine is called in Flare, on its system metrics and its
+    # errors: config.hostname, else the first HOSTNAME_VARIABLES set, else
+    # the system's.
+    def hostname
+      @hostname || HOSTNAME_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || ClientHeaders.hostname
     end
 
     def database_path
@@ -210,12 +221,6 @@ module Flare
     def credentials_url
       return nil unless defined?(Rails) && Rails.application&.credentials
       Rails.application.credentials.dig(:flare, :url)
-    rescue StandardError
-      nil
-    end
-
-    def app_root
-      defined?(Rails) && Rails.respond_to?(:root) && Rails.root ? Rails.root.to_s : Dir.pwd
     rescue StandardError
       nil
     end

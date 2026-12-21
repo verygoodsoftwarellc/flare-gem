@@ -28,6 +28,7 @@ require_relative "flare/upload_url_pool"
 require_relative "flare/trace_exporter"
 require_relative "flare/rule_manager"
 require_relative "flare/trace_health_reporter"
+require_relative "flare/system_metrics/reporter"
 require_relative "flare/error_tracker"
 require_relative "flare/error_uploader"
 
@@ -520,7 +521,8 @@ module Flare
     @system_metrics_reporter ||= SystemMetrics::Reporter.new(
       api_key: configuration.key,
       hostname: configuration.hostname,
-      reader: SystemMetrics::Reader.new(disk_paths: configuration.system_metrics_disks)
+      # Heroku's /proc/stat is a host shared with other customers' dynos.
+      reader: SystemMetrics::Reader.new(disk_paths: configuration.system_metrics_disks, host_cpu: !ENV.key?("DYNO"))
     )
   end
 
