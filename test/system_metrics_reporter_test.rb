@@ -80,6 +80,15 @@ class SystemMetricsReporterTest < Minitest::Test
     assert_equal 255, key.target.length
   end
 
+  def test_long_names_that_differ_late_stay_apart
+    @reader.disks = [Reader::Disk.new(mount: "/" + "m" * 300 + "a", used: 1, total: 2),
+                     Reader::Disk.new(mount: "/" + "m" * 300 + "b", used: 2, total: 2)]
+
+    @reporter.record(@storage, bucket: BUCKET)
+
+    assert_equal 2, @storage.drain.keys.map(&:target).uniq.size
+  end
+
   def test_a_blank_hostname_is_unknown
     reporter = Flare::SystemMetrics::Reporter.new(api_key: "key", hostname: "", reader: @reader, lock: @lock)
     @reader.memory = Reader::Usage.new(used: 1, total: 2)
