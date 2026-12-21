@@ -29,6 +29,12 @@ class SystemMetricsReaderTest < Minitest::Test
     assert_equal 2, cpu.cores
   end
 
+  def test_no_host_cpu_where_the_host_is_shared
+    host_cpus 2
+
+    assert_nil Flare::SystemMetrics::Reader.new(root: @root, disk_paths: [], host_cpu: false).cpu
+  end
+
   def test_host_memory_uses_mem_available
     meminfo total: 16 * GIB, free: 1 * GIB, available: 12 * GIB
 
@@ -206,7 +212,7 @@ class SystemMetricsReaderTest < Minitest::Test
   private
 
   def reader
-    Flare::SystemMetrics::Reader.new(root: @root, disk_paths: [], clock: -> { @now })
+    Flare::SystemMetrics::Reader.new(root: @root, disk_paths: [], host_cpu: true, clock: -> { @now })
   end
 
   def write(path, content)

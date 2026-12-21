@@ -19,9 +19,12 @@ module Flare
       UNLIMITED = 2**62
       DF_TIMEOUT = 2
 
-      def initialize(root: "/", disk_paths: ["/"], clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC, :microsecond) })
+      # On Heroku /proc/stat is a host shared with other customers' dynos,
+      # so without a cgroup quota there's no CPU number worth sending.
+      def initialize(root: "/", disk_paths: ["/"], host_cpu: !ENV.key?("DYNO"), clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC, :microsecond) })
         @root = root
         @disk_paths = disk_paths
+        @host_cpu = host_cpu
         @clock = clock
         @df_hung = false
       end
@@ -29,7 +32,7 @@ module Flare
       # Cumulative busy and total CPU time. One reading means nothing alone;
       # Reporter compares two.
       def cpu
-        cgroup_cpu || host_cpu
+        cgroup_cpu || (host_cpu if @host_cpu)
       end
 
       def memory
