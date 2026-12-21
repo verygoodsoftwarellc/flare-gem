@@ -36,6 +36,8 @@ module Flare
     # flush, sent by one process per host. Paths whose disks are reported
     # default to / and the app's root. Hostname is what the host is called
     # in Flare: FLARE_HOSTNAME, else Heroku's DYNO, else the system's.
+    # FLARE_SYSTEM_METRICS=0 turns them off (flare-cli agent exec sets it,
+    # since it reports the container itself).
     attr_accessor :system_metrics_enabled
     attr_writer :system_metrics_disks
     attr_accessor :hostname
@@ -118,7 +120,7 @@ module Flare
       @tracing_enabled = !rails_test?
       @tracing_poll_interval = 30  # seconds
       @tracing_max_queue = 5_000
-      @system_metrics_enabled = true
+      @system_metrics_enabled = ENV["FLARE_SYSTEM_METRICS"] != "0"
       @system_metrics_disks = nil
       @hostname = ENV["FLARE_HOSTNAME"]
 
