@@ -170,6 +170,8 @@ With metrics on, Flare sends what the machine your app runs on is using once a m
 
 In a container with a CPU or memory limit (Docker, Kubernetes, Heroku), the numbers are against that limit, since that's where it gets throttled or killed. CPU also reports how often the container was throttled. Memory leaves out file cache the kernel can drop, the way `docker stats` and Kubernetes count it. Without a limit, it's the whole host. Linux only; macOS sends disks alone.
 
+If [`flare-cli agent`](https://github.com/verygoodsoftwarellc/flare-cli#host-metrics-agent) is installed on the same server with the same key, project and environment, the app leaves host metrics to it, so the server shows up once, under the agent's name. If the agent stops, the app picks them back up within a minute. `FLARE_SYSTEM_METRICS=0` turns them off in the app entirely.
+
 ### Ignored errors
 
 `config.ignore_errors` is the one list of exceptions Flare ignores: they don't count as failures in metrics and don't become errors. A subclass of a listed class is ignored too. A span that ends with one still counts toward throughput and duration, just not the error rate, and traces still record the exception. A request that returns a 5xx always counts as failed.
