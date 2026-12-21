@@ -35,8 +35,7 @@ module Flare
 
     # CPU, memory, swap and disk use of the host (or container) each metrics
     # flush, sent by one process per host. Paths whose disks are reported
-    # default to / and the app's root. FLARE_SYSTEM_METRICS=0 turns them off
-    # (flare-cli agent exec sets it, since it reports the container itself).
+    # default to / and the app's root. FLARE_SYSTEM_METRICS=0 turns them off.
     attr_accessor :system_metrics_enabled
     attr_writer :system_metrics_disks
     attr_writer :hostname
