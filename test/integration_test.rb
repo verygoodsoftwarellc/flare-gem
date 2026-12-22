@@ -555,6 +555,28 @@ class IntegrationTest < Minitest::Test
     assert_includes last_response.body, "Mail"
   end
 
+  def test_redis_list_and_span_label_redis_calls_as_redis
+    request_id = create_request_span(trace_id: "redis_trace_001")
+    db = SQLite3::Database.new(@db_path)
+    parent_span_id = db.get_first_value("SELECT span_id FROM flare_spans WHERE id = ?", [request_id])
+    db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES ('GET', 'client', 'redis_get', 'redis_trace_001', ?, 1, 2, 'now', 'now')", [parent_span_id])
+    redis_id = db.last_insert_row_id
+    { "db.system" => "redis", "db.statement" => "GET user:?" }.each do |key, value|
+      db.execute("INSERT INTO flare_properties (key, value, value_type, owner_type, owner_id, created_at, updated_at) VALUES (?, ?, 0, 'Flare::Span', ?, 'now', 'now')", [key, JSON.generate(value), redis_id])
+    end
+    db.close
+
+    get "/flare/spans/redis"
+    assert_includes last_response.body, "<th>Redis</th>"
+    assert_includes last_response.body, "GET user:?"
+
+    get "/flare/spans/#{redis_id}", { category: "redis" }
+    assert_includes last_response.body, %(<span class="badge badge-other">Redis</span>)
+
+    get "/flare/spans/#{redis_id}"
+    assert_includes last_response.body, %(<span class="badge badge-other">Span</span>)
+  end
+
   def test_root_redirects_to_requests
     get "/flare"
 
