@@ -641,6 +641,9 @@ module Flare
 
           db.execute("CREATE INDEX IF NOT EXISTS idx_spans_span_id ON flare_spans(span_id)")
           db.execute("CREATE INDEX IF NOT EXISTS idx_spans_trace_id ON flare_spans(trace_id)")
+          # Every root shares MISSING_PARENT_ID, so finding a trace's root by
+          # parent_span_id alone walks every root.
+          db.execute("CREATE INDEX IF NOT EXISTS idx_spans_trace_id_parent_span_id ON flare_spans(trace_id, parent_span_id)")
           db.execute("CREATE INDEX IF NOT EXISTS idx_spans_parent_span_id ON flare_spans(parent_span_id)")
           db.execute("CREATE INDEX IF NOT EXISTS idx_spans_created_at ON flare_spans(created_at)")
 

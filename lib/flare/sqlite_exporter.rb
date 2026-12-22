@@ -245,6 +245,10 @@ module Flare
         SQL
 
         execute_setup(db, deadline, <<~SQL)
+          CREATE INDEX IF NOT EXISTS idx_spans_trace_id_parent_span_id ON flare_spans(trace_id, parent_span_id)
+        SQL
+
+        execute_setup(db, deadline, <<~SQL)
           CREATE INDEX IF NOT EXISTS idx_spans_parent_span_id ON flare_spans(parent_span_id)
         SQL
 

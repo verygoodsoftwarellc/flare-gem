@@ -284,6 +284,18 @@ class SQLiteExporterTest < Minitest::Test
     assert_equal "POST /users", spans[1]["name"]
   end
 
+  def test_export_adds_the_trace_and_parent_index_to_an_existing_database
+    @exporter.export([mock_span_data])
+    SQLite3::Database.new(@db_path).tap { |db| db.execute("DROP INDEX IF EXISTS idx_spans_trace_id_parent_span_id") }.close
+
+    Flare::SQLiteExporter.new(@db_path).export([mock_span_data])
+
+    db = SQLite3::Database.new(@db_path)
+    assert_includes db.execute("SELECT name FROM sqlite_master WHERE type = 'index'").flatten, "idx_spans_trace_id_parent_span_id"
+  ensure
+    db&.close
+  end
+
   def test_creates_parent_directory_if_missing
     nested_path = File.join(@tmp_dir, "nested", "dir", "test.sqlite3")
     exporter = Flare::SQLiteExporter.new(nested_path)
