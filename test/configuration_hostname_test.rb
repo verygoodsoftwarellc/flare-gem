@@ -3,7 +3,7 @@
 require_relative "test_helper"
 
 class ConfigurationHostnameTest < Minitest::Test
-  VARIABLES = Flare::Configuration::HOSTNAME_VARIABLES
+  VARIABLES = Flare::Configuration::HOSTNAME_VARIABLES + %w[KAMAL_CONTAINER_NAME KAMAL_VERSION KAMAL_HOST FLY_MACHINE_ID FLY_PROCESS_GROUP]
 
   def setup
     @saved = VARIABLES.to_h { |name| [name, ENV.delete(name)] }
@@ -29,6 +29,36 @@ class ConfigurationHostnameTest < Minitest::Test
     assert_equal "web.2", Flare::Configuration.new.hostname
 
     ENV["FLARE_HOSTNAME"] = "api-1"
+    assert_equal "api-1", Flare::Configuration.new.hostname
+  end
+
+  def test_kamal_container_without_its_version_on_its_server
+    ENV["KAMAL_CONTAINER_NAME"] = "shop-web-0cde85d2"
+    ENV["KAMAL_VERSION"] = "0cde85d2"
+    ENV["KAMAL_HOST"] = "203.0.113.10"
+
+    assert_equal "shop-web@203.0.113.10", Flare::Configuration.new.hostname
+  end
+
+  def test_kamal_without_its_server_keeps_the_system_hostname
+    ENV["KAMAL_CONTAINER_NAME"] = "shop-web-0cde85d2"
+    ENV["KAMAL_VERSION"] = "0cde85d2"
+
+    assert_equal Flare::ClientHeaders.hostname, Flare::Configuration.new.hostname
+  end
+
+  def test_fly_process_group_on_its_machine
+    ENV["FLY_MACHINE_ID"] = "e784e9e7c64658"
+    assert_equal "e784e9e7c64658", Flare::Configuration.new.hostname
+
+    ENV["FLY_PROCESS_GROUP"] = "web"
+    assert_equal "web@e784e9e7c64658", Flare::Configuration.new.hostname
+  end
+
+  def test_flare_hostname_over_kamal
+    ENV["KAMAL_CONTAINER_NAME"] = "shop-web-0cde85d2"
+    ENV["FLARE_HOSTNAME"] = "api-1"
+
     assert_equal "api-1", Flare::Configuration.new.hostname
   end
 
