@@ -47,6 +47,49 @@ class StorageTest < Minitest::Test
     end
   end
 
+  def test_trace_root_lookups_search_by_trace_and_parent
+    with_storage do |storage, path|
+      db = SQLite3::Database.new(path)
+      db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES ('GET /posts', 'server', 'r', 't', ?, 1, 4, 'now', 'now')", [Flare::Storage::SQLite::MISSING_PARENT_ID])
+      db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES ('sql.active_record', 'internal', 'c', 't', 'r', 2, 3, 'now', 'now')")
+      child_id = db.last_insert_row_id
+      db.execute("INSERT INTO flare_events (span_id, name, created_at, updated_at) VALUES (?, 'exception', 'now', 'now')", [child_id])
+      db.close
+      plans = []
+      %i[query_all query_one].each do |query|
+        storage.define_singleton_method(query) do |sql, values = []|
+          plans << connection.execute("EXPLAIN QUERY PLAN #{sql}", values).map { |row| row["detail"] }
+          super(sql, values)
+        end
+      end
+
+      lookups = {
+        "queries" => -> { storage.list_spans_by_category("queries", sort: "slowest").first },
+        "exceptions" => -> { storage.list_spans_by_category("exceptions", sort: "slowest").first },
+        "find_span" => -> { storage.find_span(child_id) },
+        "find_request" => -> { storage.find_request("t") },
+      }
+      lookups.each do |label, lookup|
+        plans.clear
+        result = lookup.call
+
+        assert_includes [result[:root_name], result[:name]], "GET /posts", label
+        assert plans.first.any? { |detail| detail.include?("idx_spans_trace_id_parent_span_id (trace_id=? AND parent_span_id=?)") }, "#{label}: #{plans.first.inspect}"
+        refute plans.first.any? { |detail| detail.include?("idx_spans_parent_span_id") }, "#{label}: #{plans.first.inspect}"
+      end
+    end
+  end
+
+  def test_setup_adds_the_trace_and_parent_index_to_an_existing_database
+    with_storage do |_storage, path|
+      SQLite3::Database.new(path).tap { |db| db.execute("DROP INDEX IF EXISTS idx_spans_trace_id_parent_span_id") }.close
+
+      Flare::Storage::SQLite.new(path).send(:setup_database)
+
+      assert_includes rows(path, "SELECT name FROM sqlite_master WHERE type = 'index'"), "idx_spans_trace_id_parent_span_id"
+    end
+  end
+
   def test_prune_removes_old_and_over_limit_spans_with_their_rows
     with_storage do |storage, path|
       insert_span(path, "old", Time.now - 7200)
@@ -175,49 +218,6 @@ class StorageTest < Minitest::Test
       assert_equal({ "k" => "v" }, spans.last[:properties])
       assert_equal ["e"], spans.last[:events].map { |event| event[:name] }
       assert bind_counts.all? { |n| n <= 999 }, "bind counts #{bind_counts.inspect} exceed 999"
-    end
-  end
-
-  def test_trace_root_lookups_search_by_trace_and_parent
-    with_storage do |storage, path|
-      db = SQLite3::Database.new(path)
-      db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES ('GET /posts', 'server', 'r', 't', ?, 1, 4, 'now', 'now')", [Flare::Storage::SQLite::MISSING_PARENT_ID])
-      db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES ('sql.active_record', 'internal', 'c', 't', 'r', 2, 3, 'now', 'now')")
-      child_id = db.last_insert_row_id
-      db.execute("INSERT INTO flare_events (span_id, name, created_at, updated_at) VALUES (?, 'exception', 'now', 'now')", [child_id])
-      db.close
-      plans = []
-      %i[query_all query_one].each do |query|
-        storage.define_singleton_method(query) do |sql, values = []|
-          plans << connection.execute("EXPLAIN QUERY PLAN #{sql}", values).map { |row| row["detail"] }
-          super(sql, values)
-        end
-      end
-
-      lookups = {
-        "queries" => -> { storage.list_spans_by_category("queries", sort: "slowest").first },
-        "exceptions" => -> { storage.list_spans_by_category("exceptions", sort: "slowest").first },
-        "find_span" => -> { storage.find_span(child_id) },
-        "find_request" => -> { storage.find_request("t") },
-      }
-      lookups.each do |label, lookup|
-        plans.clear
-        result = lookup.call
-
-        assert_includes [result[:root_name], result[:name]], "GET /posts", label
-        assert plans.first.any? { |detail| detail.include?("idx_spans_trace_id_parent_span_id (trace_id=? AND parent_span_id=?)") }, "#{label}: #{plans.first.inspect}"
-        refute plans.first.any? { |detail| detail.include?("idx_spans_parent_span_id") }, "#{label}: #{plans.first.inspect}"
-      end
-    end
-  end
-
-  def test_setup_adds_the_trace_and_parent_index_to_an_existing_database
-    with_storage do |_storage, path|
-      SQLite3::Database.new(path).tap { |db| db.execute("DROP INDEX IF EXISTS idx_spans_trace_id_parent_span_id") }.close
-
-      Flare::Storage::SQLite.new(path).send(:setup_database)
-
-      assert_includes rows(path, "SELECT name FROM sqlite_master WHERE type = 'index'"), "idx_spans_trace_id_parent_span_id"
     end
   end
 
