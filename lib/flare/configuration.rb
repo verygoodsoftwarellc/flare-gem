@@ -156,8 +156,8 @@ module Flare
       @system_metrics_disks || ["/", Revision.app_root].uniq
     end
 
-    # What this machine is called in Flare, on its system metrics and its
-    # errors: config.hostname, else the first HOSTNAME_VARIABLES set, else
+    # What this machine is called in Flare, on its system metrics, errors and
+    # traces: config.hostname, else the first HOSTNAME_VARIABLES set, else
     # Kamal's container or Fly's machine, else the system's.
     def hostname
       @hostname || HOSTNAME_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || kamal_hostname || fly_hostname || ClientHeaders.hostname

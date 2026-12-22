@@ -157,7 +157,7 @@ Flare.configure do |config|
   # Paths whose disks are reported (default: / and your app's root)
   config.system_metrics_disks = ["/", "/data"]
 
-  # What this host is called in Flare, on its system metrics and errors
+  # What this host is called in Flare, on its system metrics, errors and traces
   # (default: FLARE_HOSTNAME, then Heroku's DYNO, Render's
   # RENDER_INSTANCE_ID, Kamal's container without its version, like
   # shop-web@203.0.113.10, Fly's process group and machine, like

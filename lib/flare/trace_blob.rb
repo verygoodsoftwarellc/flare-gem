@@ -13,6 +13,7 @@ module Flare
   #     "trace_id":       "<hex>",
   #     "trace_rule_id":  <int|nil>,
   #     "capture_reason": "slow"|"error"|"baseline"|"match"|nil,
+  #     "host":           "<string>"|nil,  # Configuration#hostname, as on system metrics and errors
   #     "root_name":      "<string>",
   #     "started_at":     "<iso8601>",
   #     "duration_ms":    <int>,
@@ -47,14 +48,15 @@ module Flare
       OpenTelemetry::Trace::Status::ERROR => "error"
     }.freeze
 
-    def self.build(trace_id:, spans:)
+    def self.build(trace_id:, spans:, host: nil)
       return nil if spans.nil? || spans.empty?
-      new(trace_id: trace_id, spans: spans)
+      new(trace_id: trace_id, spans: spans, host: host)
     end
 
-    def initialize(trace_id:, spans:)
+    def initialize(trace_id:, spans:, host: nil)
       @trace_id = trace_id
       @spans    = spans
+      @host     = host
       @filter   = ExportFilter.current
     end
 
@@ -65,6 +67,7 @@ module Flare
         "trace_id"      => hexify(@trace_id),
         "trace_rule_id" => rule_id_from_spans,
         "capture_reason" => capture_reason_from_spans,
+        "host"          => @host,
         "root_name"     => root_name(root),
         "started_at"    => iso(root&.start_timestamp),
         "duration_ms"   => duration_ms(root),

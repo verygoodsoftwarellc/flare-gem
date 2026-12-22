@@ -68,7 +68,7 @@ module Flare
       grouped.each do |trace_id, group|
         return TIMEOUT if deadline.expired?
 
-        result = ship(TraceBlob.build(trace_id: trace_id, spans: group), deadline: deadline)
+        result = ship(TraceBlob.build(trace_id: trace_id, spans: group, host: Flare.configuration.hostname), deadline: deadline)
         return TIMEOUT if result == TIMEOUT || deadline.expired?
         overall = FAILURE if result == FAILURE
       end

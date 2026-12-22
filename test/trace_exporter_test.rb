@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "rails"
+require "flare"
 require "flare/upload_url_pool"
 require "flare/trace_exporter"
 
@@ -44,6 +46,9 @@ class TraceExporterTest < Minitest::Test
     assert_equal "https://flare.example/api/traces", post_call[:url]
     body = JSON.parse(post_call[:body])
     assert_equal "incoming/env=1/u1.json.gz", body["key"]
+
+    blob = JSON.parse(Zlib.gunzip(put_call[:body]))
+    assert_equal Flare.configuration.hostname, blob["host"]
     assert_equal "Bearer push_abc", post_call[:headers]["Authorization"]
     assert_equal "demo-app",       post_call[:headers]["Flare-Project"]
     assert_equal "production",     post_call[:headers]["Flare-Environment"]
