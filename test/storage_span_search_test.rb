@@ -14,7 +14,7 @@ class StorageSpanSearchTest < Minitest::Test
     ["stripe_stable", "GET", "client", { "http.request.method" => "GET", "server.address" => "api.stripe.com", "url.path" => "/v1/charges" }],
     ["github_old", "HTTP POST", "client", { "http.method" => "POST", "http.url" => "https://api.github.com/repos/flare/issues" }],
     ["welcome_mail", "deliver.action_mailer", "internal", { "mailer" => "UserMailer", "action" => "welcome", "subject" => "Welcome to Acme" }],
-    ["redis_get", "redis", "client", { "db.statement" => "GET session:abc" }],
+    ["redis_get", "redis", "client", { "db.system" => "redis", "db.statement" => "GET session:abc" }],
   ].freeze
 
   def test_queries_search_matches_the_statement_and_query_name
