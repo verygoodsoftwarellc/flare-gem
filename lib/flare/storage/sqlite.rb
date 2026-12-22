@@ -181,8 +181,9 @@ module Flare
         values.concat(category_values)
 
         if name
-          conditions << "s.name LIKE ?"
-          values << "%#{name}%"
+          condition, condition_values = search_condition(category, name)
+          conditions << condition
+          values.concat(condition_values)
         end
 
         where_clause = "WHERE #{conditions.join(" AND ")}"
@@ -224,8 +225,9 @@ module Flare
         values.concat(category_values)
 
         if name
-          conditions << "s.name LIKE ?"
-          values << "%#{name}%"
+          condition, condition_values = search_condition(category, name)
+          conditions << condition
+          values.concat(condition_values)
         end
 
         where_clause = "WHERE #{conditions.join(" AND ")}"
@@ -291,8 +293,9 @@ module Flare
         values = ["exception"]
 
         if name
-          conditions << "e.name LIKE ?"
-          values << "%#{name}%"
+          condition, condition_values = search_condition("exceptions", name)
+          conditions << condition
+          values.concat(condition_values)
         end
 
         where_clause = conditions.any? ? "WHERE #{conditions.join(" AND ")}" : ""
@@ -330,8 +333,9 @@ module Flare
         values = ["exception"]
 
         if name
-          conditions << "e.name LIKE ?"
-          values << "%#{name}%"
+          condition, condition_values = search_condition("exceptions", name)
+          conditions << condition
+          values.concat(condition_values)
         end
 
         where_clause = conditions.any? ? "WHERE #{conditions.join(" AND ")}" : ""
@@ -734,6 +738,32 @@ module Flare
       # Ties on duration, like an unsorted list, read newest first.
       def span_order(sort, newest = "s.created_at DESC")
         sort == "slowest" ? "(s.end_timestamp - s.start_timestamp) DESC, #{newest}" : newest
+      end
+
+      # The properties each category's rows show (span_display_info), so the
+      # search box finds what's on screen and not only the span name.
+      SEARCHED_PROPERTIES = {
+        "queries" => %w[db.statement name db.name code.filepath],
+        "cache" => %w[key store],
+        "views" => %w[identifier code.filepath],
+        "http" => %w[http.url url.full url.path http.target server.address http.host net.peer.name peer.service],
+        "mail" => %w[mailer action subject],
+        "redis" => %w[db.statement],
+        "exceptions" => %w[exception.type exception.message]
+      }.freeze
+
+      def search_condition(category, name)
+        owner_type, owner_id, name_column = category == "exceptions" ? ["Flare::Event", "e.id", "e.name"] : ["Flare::Span", "s.id", "s.name"]
+        keys = SEARCHED_PROPERTIES.fetch(category)
+        pattern = "%#{name}%"
+        condition = <<~SQL
+          (#{name_column} LIKE ? OR EXISTS (
+            SELECT 1 FROM flare_properties search_prop
+            WHERE search_prop.owner_type = ? AND search_prop.owner_id = #{owner_id}
+              AND search_prop.key IN (#{keys.map { "?" }.join(", ")}) AND search_prop.value LIKE ?
+          ))
+        SQL
+        [condition, [pattern, owner_type, *keys, pattern]]
       end
 
       # Keyed by path, like SQLiteExporter, so storages for different files on
