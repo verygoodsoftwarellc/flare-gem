@@ -167,6 +167,52 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
+  def test_a_binary_message_with_an_invalid_byte_still_sends_a_fail_beat
+    with_transport do
+      assert_raises(ArgumentError) { Flare.heartbeat("Import") { raise ArgumentError, "bad \xFF byte".b } }
+      data = @requests.sole[1]
+      assert_equal "fail", data["status"]
+      assert_equal "ArgumentError: bad \uFFFD byte", data["message"]
+    end
+  end
+
+  def test_the_failure_message_is_cleaned_as_error_messages_says
+    message = "charge failed for jane@example.com card 4111 1111 1111 1111 token " + "sk_" + "live_" + "a" * 24
+    {
+      filtered: "ArgumentError: charge failed for [FILTERED] card [FILTERED] token [FILTERED]",
+      strict: "ArgumentError: charge failed for ? card ? ? ? ? token ?",
+    }.each do |mode, expected|
+      @config.error_messages = mode
+      @requests.clear
+      with_transport do
+        assert_raises(ArgumentError) { Flare.heartbeat("Billing") { raise ArgumentError, message } }
+        assert_equal expected, @requests.sole[1]["message"]
+      end
+    end
+  end
+
+  def test_a_long_failure_message_is_capped_at_255_characters
+    with_transport do
+      assert_raises(ArgumentError) { Flare.heartbeat("Backup") { raise ArgumentError, "é" * 300 } }
+      message = @requests.sole[1]["message"]
+      assert_equal 255, message.length
+      assert message.start_with?("ArgumentError: éé")
+    end
+  end
+
+  class UnreadableError < StandardError
+    def message
+      raise "no message"
+    end
+  end
+
+  def test_a_message_that_cannot_be_read_still_sends_the_class_and_reraises_the_job_error
+    with_transport do
+      assert_raises(UnreadableError) { Flare.heartbeat("Backup") { raise UnreadableError } }
+      assert_equal ["fail", "HeartbeatTest::UnreadableError"], @requests.sole[1].values_at("status", "message")
+    end
+  end
+
   def test_disabled_and_transport_failures_leave_the_job_alone
     with_transport do
       @config.metrics_enabled = false

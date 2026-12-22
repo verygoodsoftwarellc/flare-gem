@@ -30,6 +30,7 @@ require_relative "flare/rule_manager"
 require_relative "flare/trace_health_reporter"
 require_relative "flare/error_tracker"
 require_relative "flare/error_uploader"
+require_relative "flare/error_message"
 
 module Flare
   class Error < StandardError; end
@@ -64,7 +65,7 @@ module Flare
       yield
     rescue => error
       raised = true
-      send_heartbeat(name: name, status: "fail", duration_ms: elapsed_ms.call, message: "#{error.class}: #{error.message}"[0, 255].scrub, **schedule)
+      send_heartbeat(name: name, status: "fail", duration_ms: elapsed_ms.call, message: heartbeat_message(error), **schedule)
       raise
     rescue Exception
       raised = true
@@ -75,6 +76,14 @@ module Flare
       end
     end
   end
+
+  # Building the message must not replace the job's own exception.
+  def heartbeat_message(error)
+    "#{error.class}: #{ErrorMessage.from(error, configuration.error_messages)}"[0, 255]
+  rescue StandardError
+    error.class.to_s[0, 255]
+  end
+  private_class_method :heartbeat_message
 
   # A lost beat looks like a missed run, so it gets two more tries after a
   # connection error or 5xx.
