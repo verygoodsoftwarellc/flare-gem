@@ -21,6 +21,7 @@ class StorageSpanSearchTest < Minitest::Test
     with_spans do |storage|
       assert_found storage, "queries", "users", %w[users_select]
       assert_found storage, "queries", "Order Load", %w[orders_select]
+      assert_found storage, "queries", 'FROM "users" WHERE', %w[users_select]
     end
   end
 

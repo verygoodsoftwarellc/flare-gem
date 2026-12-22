@@ -2,6 +2,7 @@
 
 require "sqlite3"
 require "json"
+require_relative "../utf8"
 
 module Flare
   module Storage
@@ -741,7 +742,9 @@ module Flare
 
         table, owner_type = category == "exceptions" ? ["e", "Flare::Event"] : ["s", "Flare::Span"]
         keys = SEARCHED_PROPERTIES.fetch(category)
-        pattern = "%#{name}%"
+        # Property values are stored as JSON, so quotes and backslashes in the
+        # term have to be escaped the same way to match.
+        value_pattern = "%#{JSON.generate(UTF8.scrub(name))[1...-1]}%"
         conditions << <<~SQL
           (#{table}.name LIKE ? OR EXISTS (
             SELECT 1 FROM flare_properties search_prop
@@ -749,7 +752,7 @@ module Flare
               AND search_prop.key IN (#{keys.map { "?" }.join(", ")}) AND search_prop.value LIKE ?
           ))
         SQL
-        values.push(pattern, owner_type, *keys, pattern)
+        values.push("%#{name}%", owner_type, *keys, value_pattern)
       end
 
       # Keyed by path, like SQLiteExporter, so storages for different files on
