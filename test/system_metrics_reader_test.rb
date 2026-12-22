@@ -110,6 +110,27 @@ class SystemMetricsReaderTest < Minitest::Test
     assert_equal 300 * 1024 * 1024, memory.used
   end
 
+  def test_a_systemd_unit_with_its_own_group_mounted_is_still_the_host
+    meminfo total: 8 * GIB, available: 2 * GIB
+    cgroup_v2
+    write "sys/fs/cgroup/cgroup.type", "domain"
+    write "sys/fs/cgroup/memory.max", "max"
+    write "sys/fs/cgroup/memory.current", GIB.to_s
+
+    assert_equal 6 * GIB, reader.memory_and_swap.first.used
+  end
+
+  def test_a_container_that_cannot_swap_sends_no_swap
+    meminfo total: 8 * GIB, available: 2 * GIB, swap_total: 2 * GIB, swap_free: GIB
+    container_v2
+    write "sys/fs/cgroup/memory.max", "max"
+    write "sys/fs/cgroup/memory.current", GIB.to_s
+    write "sys/fs/cgroup/memory.swap.current", "0"
+    write "sys/fs/cgroup/memory.swap.max", "0"
+
+    assert_nil reader.memory_and_swap.last
+  end
+
   def test_cgroup_limit_above_host_memory_is_no_limit
     meminfo total: 8 * GIB, available: 4 * GIB
     container_v2
@@ -283,6 +304,7 @@ class SystemMetricsReaderTest < Minitest::Test
   def container_v2
     cgroup_v2
     write "sys/fs/cgroup/cgroup.type", "domain"
+    write ".dockerenv", ""
   end
 
   def host_cpus(count)

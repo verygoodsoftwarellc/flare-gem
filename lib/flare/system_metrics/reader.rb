@@ -31,8 +31,10 @@ module Flare
         @clock = clock
         @v2 = File.exist?(File.join(root, "sys/fs/cgroup/cgroup.controllers"))
         # Every group but the root has cgroup.type, so it's there when the
-        # mount is a container's own group and missing on a plain host.
-        @container = @v2 && File.exist?(File.join(root, "sys/fs/cgroup/cgroup.type"))
+        # mount is a container's own group and missing on a plain host. A
+        # systemd unit can get its own group mounted too
+        # (ProtectControlGroups=private), so a container runtime has to say so.
+        @container = @v2 && File.exist?(File.join(root, "sys/fs/cgroup/cgroup.type")) && container_runtime?
         @df_hung = false
       end
 
@@ -60,6 +62,12 @@ module Flare
       end
 
       private
+
+      # Docker, Podman and Kubernetes each leave a mark; systemd units don't.
+      def container_runtime?
+        %w[.dockerenv run/.containerenv].any? { |path| File.exist?(File.join(@root, path)) } ||
+          ENV.key?("KUBERNETES_SERVICE_HOST") || ENV.key?("container")
+      end
 
       # Under a quota (cpu.max, cfs_quota_us) or a cpuset smaller than the
       # host, the cgroup's own usage over its share is what matters. Usage is
@@ -175,6 +183,8 @@ module Flare
           memory_limit = read_int(v1_file("memory", "memory.limit_in_bytes"))
           limit = memsw_limit - memory_limit if memsw_limit && memory_limit && memsw_limit < UNLIMITED
         end
+        return if limit&.zero?
+
         total = [limit, host_total].compact.select(&:positive?).min
         Usage.new(used: used, total: total) if used && total
       end
