@@ -180,11 +180,7 @@ module Flare
         conditions.concat(category_conditions)
         values.concat(category_values)
 
-        if name
-          condition, condition_values = search_condition(category, name)
-          conditions << condition
-          values.concat(condition_values)
-        end
+        add_search_condition(category, name, conditions, values)
 
         where_clause = "WHERE #{conditions.join(" AND ")}"
         values << limit
@@ -224,11 +220,7 @@ module Flare
         conditions.concat(category_conditions)
         values.concat(category_values)
 
-        if name
-          condition, condition_values = search_condition(category, name)
-          conditions << condition
-          values.concat(condition_values)
-        end
+        add_search_condition(category, name, conditions, values)
 
         where_clause = "WHERE #{conditions.join(" AND ")}"
 
@@ -292,11 +284,7 @@ module Flare
         conditions = ["e.name = ?"]
         values = ["exception"]
 
-        if name
-          condition, condition_values = search_condition("exceptions", name)
-          conditions << condition
-          values.concat(condition_values)
-        end
+        add_search_condition("exceptions", name, conditions, values)
 
         where_clause = conditions.any? ? "WHERE #{conditions.join(" AND ")}" : ""
         values << limit
@@ -332,11 +320,7 @@ module Flare
         conditions = ["e.name = ?"]
         values = ["exception"]
 
-        if name
-          condition, condition_values = search_condition("exceptions", name)
-          conditions << condition
-          values.concat(condition_values)
-        end
+        add_search_condition("exceptions", name, conditions, values)
 
         where_clause = conditions.any? ? "WHERE #{conditions.join(" AND ")}" : ""
 
@@ -752,18 +736,20 @@ module Flare
         "exceptions" => %w[exception.type exception.message]
       }.freeze
 
-      def search_condition(category, name)
-        owner_type, owner_id, name_column = category == "exceptions" ? ["Flare::Event", "e.id", "e.name"] : ["Flare::Span", "s.id", "s.name"]
+      def add_search_condition(category, name, conditions, values)
+        return unless name
+
+        table, owner_type = category == "exceptions" ? ["e", "Flare::Event"] : ["s", "Flare::Span"]
         keys = SEARCHED_PROPERTIES.fetch(category)
         pattern = "%#{name}%"
-        condition = <<~SQL
-          (#{name_column} LIKE ? OR EXISTS (
+        conditions << <<~SQL
+          (#{table}.name LIKE ? OR EXISTS (
             SELECT 1 FROM flare_properties search_prop
-            WHERE search_prop.owner_type = ? AND search_prop.owner_id = #{owner_id}
+            WHERE search_prop.owner_type = ? AND search_prop.owner_id = #{table}.id
               AND search_prop.key IN (#{keys.map { "?" }.join(", ")}) AND search_prop.value LIKE ?
           ))
         SQL
-        [condition, [pattern, owner_type, *keys, pattern]]
+        values.push(pattern, owner_type, *keys, pattern)
       end
 
       # Keyed by path, like SQLiteExporter, so storages for different files on
