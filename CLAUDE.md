@@ -30,7 +30,7 @@ The dashboard at `/flare` reads from this SQLite database to show requests, jobs
 Metrics are lightweight aggregated counters computed from spans in-memory. The `MetricSpanProcessor` (an OTel span processor) extracts metrics from every span as it finishes, bucketed by minute into a `MetricStorage` (thread-safe `Concurrent::Map`). Categories:
 
 - **web** - HTTP requests (namespace=web, service=rails, target=controller#action or `Flare.transaction_name`, operation=status class)
-- **job** - Root consumer spans (namespace=job, service=`messaging.system` such as active_job/sidekiq, target=job class, operation=span name, or `perform` when `Flare.transaction_name` set the target)
+- **job** - Root consumer spans (namespace=job, service=`messaging.system` such as active_job/sidekiq, target=job class, operation=span name (`perform` when `Flare.transaction_name` sets the target))
 - **db** - Database queries (namespace=db, service=sqlite/postgresql/etc, target=table, operation=SELECT/INSERT/etc)
 - **http** - Outgoing HTTP calls (namespace=http, service=host, target=VERB+path, operation=status class). Paths default to `*` to prevent cardinality explosion; see HTTP Metrics Path Config below.
 - **cache** - `cache_*.active_support` spans (namespace=cache, service=store such as redis/memcache/solid_cache, target and operation=read.hit/read.miss/write/delete/exist.hit/exist.miss/fetch_hit)
@@ -46,7 +46,7 @@ Error tracking is inert unless the last `/api/rules` response said `error_tracki
 
 ### Heartbeats
 
-`Flare.heartbeat(name, every_minutes:, cron:, time_zone:, grace_minutes:)` POSTs one beat to `{url}/api/heartbeats`. The block form sends status `fail` with the exception's class and message when the block raises (then re-raises), `ok` otherwise, plus its duration. Two retries on a connection error or 5xx, never raises into the job. Sends nothing when Flare or metrics are off or `url`/`key` is missing.
+`Flare.heartbeat` POSTs one beat per run to `{url}/api/heartbeats` and never raises into the job. It sends nothing when Flare or metrics are off or `url`/`key` is missing. See README → Heartbeats for statuses, retries and schedule options.
 
 ### Fork Safety
 
@@ -77,7 +77,7 @@ Adds `.env` and `/db/flare.sqlite3*` to `.gitignore` if not already present.
 ## Key Configuration
 
 - `FLARE_KEY` - API key for metrics submission (set via env var or Rails credentials at `flare.key`)
-- `FLARE_URL` - Metrics, rules, traces, errors and heartbeats endpoint (defaults to `https://ingest.flare.am`, overridable via env var or credentials at `flare.url`)
+- `FLARE_URL` - Base URL for everything the app sends to Flare (defaults to `https://ingest.flare.am`, overridable via env var or credentials at `flare.url`)
 - `FLARE_HOST` - Used only by the CLI for the auth flow (defaults to `https://flare.am`)
 - `FLARE_DEBUG` - Set to `1` to enable debug logging
 
