@@ -158,13 +158,34 @@ module Flare
 
     # What this machine is called in Flare, on its system metrics and its
     # errors: config.hostname, else the first HOSTNAME_VARIABLES set, else
-    # the system's.
+    # Kamal's container or Fly's machine, else the system's.
     def hostname
-      @hostname || HOSTNAME_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || ClientHeaders.hostname
+      @hostname || HOSTNAME_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || kamal_hostname || fly_hostname || ClientHeaders.hostname
     end
 
     def database_path
       @database_path || default_database_path
+    end
+
+    # Kamal names a container <service>-<role>-<version> and gives it a
+    # hostname that changes every deploy. Without the version, and with the
+    # server it runs on, it stays put across deploys: shop-web@203.0.113.10.
+    # Older Kamal doesn't say the server, and a role on several servers
+    # needs it to keep them apart, so those keep the container's hostname.
+    def kamal_hostname
+      name, version, host = ENV.values_at("KAMAL_CONTAINER_NAME", "KAMAL_VERSION", "KAMAL_HOST").map(&:to_s)
+      return if name.empty? || host.empty?
+
+      "#{version.empty? ? name : name.delete_suffix("-#{version}")}@#{host}"
+    end
+
+    # Fly's hostname is the machine id, which survives deploys; the process
+    # group says what runs there: web@e784e9e7c64658.
+    def fly_hostname
+      machine, group = ENV.values_at("FLY_MACHINE_ID", "FLY_PROCESS_GROUP").map(&:to_s)
+      return if machine.empty?
+
+      group.empty? ? machine : "#{group}@#{machine}"
     end
 
     # Configure HTTP metrics path tracking.
