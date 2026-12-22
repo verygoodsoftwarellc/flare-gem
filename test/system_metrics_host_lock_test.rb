@@ -7,12 +7,10 @@ require "flare/system_metrics/host_lock"
 class SystemMetricsHostLockTest < Minitest::Test
   def setup
     @dir = Dir.mktmpdir("flare-host-lock")
-    @agent_dir = Dir.mktmpdir("flare-agent")
   end
 
   def teardown
     FileUtils.rm_rf(@dir)
-    FileUtils.rm_rf(@agent_dir)
   end
 
   def test_one_holder_per_name
@@ -85,29 +83,9 @@ class SystemMetricsHostLockTest < Minitest::Test
     assert Flare::SystemMetrics::HostLock.new("a", dir: File.join(@dir, "missing")).held?
   end
 
-  def test_steps_back_while_the_agent_holds_its_lock_and_picks_up_after
-    reporter = lock("a")
-    agent = File.open(File.join(@agent_dir, "flare-system-metrics-a.lock"), File::RDONLY | File::CREAT)
-    agent.flock(File::LOCK_EX)
-
-    refute reporter.held?
-    refute lock("a").held?, "the app's other processes still wait on the app's own lock"
-    assert lock("b").held?, "an agent reporting somewhere else changes nothing"
-
-    agent.close
-
-    assert reporter.held?
-  end
-
-  def test_an_agent_lock_file_nobody_holds_changes_nothing
-    File.write(File.join(@agent_dir, "flare-system-metrics-a.lock"), "")
-
-    assert lock("a").held?
-  end
-
   private
 
   def lock(name)
-    Flare::SystemMetrics::HostLock.new(name, dir: @dir, agent_dir: @agent_dir)
+    Flare::SystemMetrics::HostLock.new(name, dir: @dir)
   end
 end

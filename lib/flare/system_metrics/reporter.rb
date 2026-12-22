@@ -3,6 +3,7 @@
 require "digest"
 
 require_relative "../metric_key"
+require_relative "agent_handoff"
 require_relative "host_lock"
 require_relative "reader"
 
@@ -35,13 +36,24 @@ module Flare
         name.length > max ? "#{name[0, max - 9]}~#{Digest::SHA256.hexdigest(name)[0, 8]}" : name
       end
 
-      # destination: what else besides the key says where metrics go (the
-      # project and environment), so two apps sharing a key and a host each
-      # get their own reporter.
-      def initialize(api_key:, hostname:, destination: nil, reader: Reader.new, lock: nil)
+      # Flare's normalization of project and environment keys.
+      def self.normalize_key(key)
+        key.to_s.strip.downcase.gsub(/[^a-z0-9_-]/, "-").squeeze("-").delete_suffix("-")
+      end
+
+      # Where metrics go: the key, project and environment, as Flare stores
+      # them. Two apps sharing a key and a host each get their own reporter,
+      # and flare-cli agent names its handoff file the same way.
+      def self.destination_digest(api_key, project, environment)
+        Digest::SHA256.hexdigest("#{api_key}\0#{normalize_key(project)}/#{normalize_key(environment)}")[0, 16]
+      end
+
+      def initialize(api_key:, hostname:, project: nil, environment: nil, reader: Reader.new, lock: nil, handoff: nil)
         @hostname = hostname.to_s.empty? ? "unknown" : self.class.fit(hostname.to_s, MAX_HOSTNAME)
         @reader = reader
-        @lock = lock || HostLock.new(Digest::SHA256.hexdigest([api_key, destination].join("\0"))[0, 16])
+        digest = self.class.destination_digest(api_key, project, environment)
+        @lock = lock || HostLock.new(digest)
+        @handoff = handoff || AgentHandoff.new(digest)
         @previous_cpu = nil
         @mutex = Mutex.new
       end
@@ -57,6 +69,9 @@ module Flare
           end
 
           bucket = Time.utc(bucket.year, bucket.month, bucket.day, bucket.hour, bucket.min, 0)
+          agent = @handoff.agent
+          return record_beside(agent, storage, bucket) if agent
+
           record_cpu(storage, bucket)
           memory, swap = @reader.memory_and_swap
           record_usage(storage, bucket, "memory", memory)
@@ -66,6 +81,17 @@ module Flare
       end
 
       private
+
+      # Sends only the disks the agent doesn't cover, under its name. Keeps
+      # the CPU reading current, so CPU is back on the first flush after the
+      # agent stops.
+      def record_beside(agent, storage, bucket)
+        @previous_cpu = @reader.cpu
+        hostname = self.class.fit(agent.hostname, MAX_HOSTNAME)
+        @reader.disks.each do |disk|
+          record_usage(storage, bucket, "disk:#{disk.mount}", disk, hostname: hostname) unless agent.disks.include?(disk.mount)
+        end
+      end
 
       # Share of the CPU time available since the last flush. The first
       # flush (and the first after taking over the lock) has nothing to
@@ -89,16 +115,16 @@ module Flare
         gauge(storage, bucket, "cpu", "throttled_pct", [throttled * 10_000 / periods, 10_000].min) if cpu.periods && periods.positive? && throttled >= 0
       end
 
-      def record_usage(storage, bucket, target, usage)
+      def record_usage(storage, bucket, target, usage, hostname: @hostname)
         return unless usage && usage.total.to_i.positive?
 
         used = usage.used.clamp(0, usage.total)
-        gauge(storage, bucket, target, "used_pct", used * 10_000 / usage.total)
-        gauge(storage, bucket, target, "total_bytes", usage.total)
+        gauge(storage, bucket, target, "used_pct", used * 10_000 / usage.total, hostname: hostname)
+        gauge(storage, bucket, target, "total_bytes", usage.total, hostname: hostname)
       end
 
-      def gauge(storage, bucket, target, operation, value)
-        key = MetricKey.new(bucket: bucket, namespace: NAMESPACE, service: @hostname, target: self.class.fit(target, MAX_TARGET), operation: operation)
+      def gauge(storage, bucket, target, operation, value, hostname: @hostname)
+        key = MetricKey.new(bucket: bucket, namespace: NAMESPACE, service: hostname, target: self.class.fit(target, MAX_TARGET), operation: operation)
         storage.add(key, count: 1, sum_ms: value.to_i)
       end
     end

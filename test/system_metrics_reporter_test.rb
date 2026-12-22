@@ -32,11 +32,16 @@ class SystemMetricsReporterTest < Minitest::Test
     end
   end
 
+  class FakeHandoff
+    attr_accessor :agent
+  end
+
   def setup
     @storage = Flare::MetricStorage.new
     @reader = FakeReader.new
     @lock = FakeLock.new
-    @reporter = Flare::SystemMetrics::Reporter.new(api_key: "key", hostname: "web.1", reader: @reader, lock: @lock)
+    @handoff = FakeHandoff.new
+    @reporter = Flare::SystemMetrics::Reporter.new(api_key: "key", hostname: "web.1", reader: @reader, lock: @lock, handoff: @handoff)
   end
 
   def test_cpu_needs_two_readings
@@ -100,8 +105,8 @@ class SystemMetricsReporterTest < Minitest::Test
 
   def test_two_apps_sharing_a_key_on_one_host_each_report
     key = "shared-#{Process.pid}-#{rand(1_000_000)}"
-    first = Flare::SystemMetrics::Reporter.new(api_key: key, hostname: "h", destination: "shop/production", reader: @reader)
-    second = Flare::SystemMetrics::Reporter.new(api_key: key, hostname: "h", destination: "blog/production", reader: @reader)
+    first = Flare::SystemMetrics::Reporter.new(api_key: key, hostname: "h", project: "shop", environment: "production", reader: @reader)
+    second = Flare::SystemMetrics::Reporter.new(api_key: key, hostname: "h", project: "blog", environment: "production", reader: @reader)
     @reader.memory = Reader::Usage.new(used: 1, total: 2)
     first_storage = Flare::MetricStorage.new
     second_storage = Flare::MetricStorage.new
@@ -173,6 +178,39 @@ class SystemMetricsReporterTest < Minitest::Test
     @reporter.record(@storage, bucket: BUCKET)
 
     assert_nil value("cpu", "used_pct")
+  end
+
+  def test_leaves_the_host_to_a_reporting_agent_but_not_disks_it_does_not_cover
+    @handoff.agent = Flare::SystemMetrics::AgentHandoff::Agent.new("db-1", ["/"])
+    @reader.cpu = Reader::Cpu.new(busy: 0, total: 0, cores: 1)
+    @reader.memory = Reader::Usage.new(used: 1, total: 2)
+    @reader.disks = [Reader::Disk.new(mount: "/", used: 1, total: 2), Reader::Disk.new(mount: "/data", used: 95, total: 100)]
+
+    @reporter.record(@storage, bucket: BUCKET)
+
+    assert_equal [["db-1", "disk:/data", "total_bytes"], ["db-1", "disk:/data", "used_pct"]],
+      @storage.drain.keys.map { |key| [key.service, key.target, key.operation] }.sort
+  end
+
+  def test_cpu_is_back_on_the_first_flush_after_the_agent_stops
+    @handoff.agent = Flare::SystemMetrics::AgentHandoff::Agent.new("db-1", [])
+    @reader.cpu = Reader::Cpu.new(busy: 0, total: 0, cores: 1)
+    @reporter.record(@storage, bucket: BUCKET)
+
+    @handoff.agent = nil
+    @reader.cpu = Reader::Cpu.new(busy: 25, total: 100, cores: 1)
+    @reporter.record(@storage, bucket: BUCKET)
+
+    assert_equal 2500, value("cpu", "used_pct")
+  end
+
+  def test_destination_matches_flares_keys_and_the_agents_handoff_name
+    # flare-cli's TestHandoffNameMatchesTheGems pins the same digest.
+    digest = Flare::SystemMetrics::Reporter.destination_digest("key", "acme-shop", "production")
+
+    assert_equal "0316c1d5a10734c9", digest
+    assert_equal digest, Flare::SystemMetrics::Reporter.destination_digest("key", "acme/shop", "production")
+    assert_equal digest, Flare::SystemMetrics::Reporter.destination_digest("key", " Acme::Shop ", "Production")
   end
 
   private
