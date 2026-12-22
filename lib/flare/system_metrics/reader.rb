@@ -7,7 +7,10 @@ module Flare
     # Reads what the machine this process runs on is using, from procfs and
     # cgroup files under `root` (tests point it at a fixture tree). Under a
     # CPU or memory limit (a container) the numbers are against that limit,
-    # since that's what the process gets throttled or OOM-killed at; otherwise
+    # since that's what the process gets throttled or OOM-killed at. A
+    # container without one reports its own use of the host's cores and
+    # memory, as docker stats does, not the whole host's: six apps on one box
+    # would otherwise each show, and alert on, the same box. On a plain host
     # they're the whole host's. Anything it can't read is left out, never
     # raised.
     class Reader
@@ -27,6 +30,9 @@ module Flare
         @host_cpu = host_cpu
         @clock = clock
         @v2 = File.exist?(File.join(root, "sys/fs/cgroup/cgroup.controllers"))
+        # Every group but the root has cgroup.type, so it's there when the
+        # mount is a container's own group and missing on a plain host.
+        @container = @v2 && File.exist?(File.join(root, "sys/fs/cgroup/cgroup.type"))
         @df_hung = false
       end
 
@@ -69,7 +75,12 @@ module Flare
           usage = usage_ns / 1000 if usage_ns
           cores = v1_cpu_limit
         end
-        return unless usage && cores&.positive? && cores < host_cores
+        unless cores&.positive? && cores < host_cores
+          return unless @container && @host_cpu
+
+          cores = host_cores
+        end
+        return unless usage
 
         Cpu.new(busy: usage, total: (@clock.call * cores).to_i, cores: cores,
           periods: stat["nr_periods"], throttled: stat["nr_throttled"])
@@ -125,7 +136,8 @@ module Flare
       # docker stats show. Cache the kernel can drop isn't what gets a
       # container OOM-killed, and counting it reads near 100% on any
       # container that writes logs or files. A limit at or above the host's
-      # memory isn't a limit, and without one nothing else is read.
+      # memory isn't a limit; without one a container's use is against the
+      # host's memory, and a plain host reads none of this.
       def cgroup_memory(host_total)
         limit_file, current_file, stat_file, inactive_key = if @v2
           [v2_file("memory.max"), v2_file("memory.current"), v2_file("memory.stat"), "inactive_file"]
@@ -133,11 +145,12 @@ module Flare
           [v1_file("memory", "memory.limit_in_bytes"), v1_file("memory", "memory.usage_in_bytes"), v1_file("memory", "memory.stat"), "total_inactive_file"]
         end
         limit = read_int(limit_file)
-        return unless limit&.positive? && limit < UNLIMITED
-        return if host_total && limit >= host_total
+        limit = nil unless limit&.positive? && limit < UNLIMITED && !(host_total && limit >= host_total)
+        total = limit || (host_total if @container)
+        return unless total
 
         current = read_int(current_file)
-        Usage.new(used: current - stat_values(stat_file).fetch(inactive_key, 0), total: limit) if current
+        Usage.new(used: current - stat_values(stat_file).fetch(inactive_key, 0), total: total) if current
       end
 
       # MemAvailable counts reclaimable cache as free. MemTotal - MemFree

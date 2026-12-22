@@ -63,13 +63,31 @@ class SystemMetricsReaderTest < Minitest::Test
     assert_equal 1 * GIB, memory.used
   end
 
-  def test_cgroup_v2_memory_max_means_host_memory
+  def test_cgroup_v2_memory_max_on_a_plain_host_is_the_host
     meminfo total: 64 * GIB, available: 60 * GIB
     cgroup_v2
-    write "sys/fs/cgroup/memory.max", "max"
-    write "sys/fs/cgroup/memory.current", GIB.to_s
 
-    assert_equal 64 * GIB, reader.memory_and_swap.first.total
+    memory = reader.memory_and_swap.first
+
+    assert_equal 64 * GIB, memory.total
+    assert_equal 4 * GIB, memory.used
+  end
+
+  def test_a_container_without_a_memory_limit_is_its_own_use_of_the_host
+    meminfo total: 8 * GIB, available: 2 * GIB, swap_total: 2 * GIB, swap_free: GIB
+    container_v2
+    write "sys/fs/cgroup/memory.max", "max"
+    write "sys/fs/cgroup/memory.current", (GIB / 2).to_s
+    write "sys/fs/cgroup/memory.stat", "inactive_file #{GIB / 4}\n"
+    write "sys/fs/cgroup/memory.swap.current", (GIB / 8).to_s
+    write "sys/fs/cgroup/memory.swap.max", "max"
+
+    memory, swap = reader.memory_and_swap
+
+    assert_equal 8 * GIB, memory.total
+    assert_equal GIB / 4, memory.used
+    assert_equal 2 * GIB, swap.total
+    assert_equal GIB / 8, swap.used
   end
 
   def test_cgroup_v1_memory_unlimited_means_host_memory
@@ -94,11 +112,14 @@ class SystemMetricsReaderTest < Minitest::Test
 
   def test_cgroup_limit_above_host_memory_is_no_limit
     meminfo total: 8 * GIB, available: 4 * GIB
-    cgroup_v2
+    container_v2
     write "sys/fs/cgroup/memory.max", (16 * GIB).to_s
     write "sys/fs/cgroup/memory.current", GIB.to_s
 
-    assert_equal 8 * GIB, reader.memory_and_swap.first.total
+    memory = reader.memory_and_swap.first
+
+    assert_equal 8 * GIB, memory.total
+    assert_equal GIB, memory.used
   end
 
   def test_cgroup_v2_cpu_quota
@@ -137,16 +158,39 @@ class SystemMetricsReaderTest < Minitest::Test
     assert_equal 2, reader.cpu.cores
   end
 
-  def test_cgroup_v2_cpu_without_any_limit_is_the_host
+  def test_cgroup_v2_cpu_on_a_plain_host_is_the_host
     host_cpus 4
     cgroup_v2
-    write "sys/fs/cgroup/cpu.max", "max 100000"
     write "sys/fs/cgroup/cpu.stat", "usage_usec 10\n"
 
     cpu = reader.cpu
 
     assert_equal 4, cpu.cores
     refute_equal 10, cpu.busy
+  end
+
+  def test_a_container_without_a_cpu_limit_is_its_own_use_of_the_host_cores
+    @now = 1_000_000
+    host_cpus 4
+    container_v2
+    write "sys/fs/cgroup/cpu.max", "max 100000"
+    write "sys/fs/cgroup/cpuset.cpus.effective", "0-3"
+    write "sys/fs/cgroup/cpu.stat", "usage_usec 10\nnr_periods 0\nnr_throttled 0\n"
+
+    cpu = reader.cpu
+
+    assert_equal 4, cpu.cores
+    assert_equal 10, cpu.busy
+    assert_equal @now * 4, cpu.total
+  end
+
+  def test_a_container_on_a_shared_host_sends_no_cpu_without_a_quota
+    host_cpus 4
+    container_v2
+    write "sys/fs/cgroup/cpu.max", "max 100000"
+    write "sys/fs/cgroup/cpu.stat", "usage_usec 10\n"
+
+    assert_nil Flare::SystemMetrics::Reader.new(root: @root, disk_paths: [], host_cpu: false, clock: -> { @now }).cpu
   end
 
   def test_cgroup_v1_cpu_quota
@@ -233,6 +277,12 @@ class SystemMetricsReaderTest < Minitest::Test
 
   def cgroup_v2
     write "sys/fs/cgroup/cgroup.controllers", "cpu memory"
+  end
+
+  # A container's own group, which unlike the root has cgroup.type.
+  def container_v2
+    cgroup_v2
+    write "sys/fs/cgroup/cgroup.type", "domain"
   end
 
   def host_cpus(count)
