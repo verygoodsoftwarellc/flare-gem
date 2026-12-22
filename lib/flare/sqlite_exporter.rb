@@ -244,6 +244,12 @@ module Flare
           CREATE INDEX IF NOT EXISTS idx_spans_trace_id ON flare_spans(trace_id)
         SQL
 
+        # Every root shares MISSING_PARENT_ID, so finding a trace's root by
+        # parent_span_id alone walks every root.
+        execute_setup(db, deadline, <<~SQL)
+          CREATE INDEX IF NOT EXISTS idx_spans_trace_id_parent_span_id ON flare_spans(trace_id, parent_span_id)
+        SQL
+
         execute_setup(db, deadline, <<~SQL)
           CREATE INDEX IF NOT EXISTS idx_spans_parent_span_id ON flare_spans(parent_span_id)
         SQL
