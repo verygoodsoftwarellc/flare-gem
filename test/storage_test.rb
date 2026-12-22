@@ -179,14 +179,13 @@ class StorageTest < Minitest::Test
   end
 
   def test_trace_root_lookups_search_by_trace_and_parent
-    with_storage do |_storage, path|
+    with_storage do |storage, path|
       db = SQLite3::Database.new(path)
       db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES ('GET /posts', 'server', 'r', 't', ?, 1, 4, 'now', 'now')", [Flare::Storage::SQLite::MISSING_PARENT_ID])
       db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES ('sql.active_record', 'internal', 'c', 't', 'r', 2, 3, 'now', 'now')")
       child_id = db.last_insert_row_id
       db.execute("INSERT INTO flare_events (span_id, name, created_at, updated_at) VALUES (?, 'exception', 'now', 'now')", [child_id])
       db.close
-      storage = Flare::Storage::SQLite.new(path, readonly: true)
       plans = []
       %i[query_all query_one].each do |query|
         storage.define_singleton_method(query) do |sql, values = []|

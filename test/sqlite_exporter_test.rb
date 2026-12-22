@@ -288,7 +288,7 @@ class SQLiteExporterTest < Minitest::Test
     @exporter.export([mock_span_data])
     SQLite3::Database.new(@db_path).tap { |db| db.execute("DROP INDEX IF EXISTS idx_spans_trace_id_parent_span_id") }.close
 
-    Flare::SQLiteExporter.new(@db_path).export([mock_span_data(span_id: "span456")])
+    Flare::SQLiteExporter.new(@db_path).export([mock_span_data])
 
     db = SQLite3::Database.new(@db_path)
     assert_includes db.execute("SELECT name FROM sqlite_master WHERE type = 'index'").flatten, "idx_spans_trace_id_parent_span_id"
