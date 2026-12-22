@@ -2,6 +2,7 @@
 
 require "sqlite3"
 require "json"
+require_relative "../utf8"
 
 module Flare
   module Storage
@@ -180,10 +181,7 @@ module Flare
         conditions.concat(category_conditions)
         values.concat(category_values)
 
-        if name
-          conditions << "s.name LIKE ?"
-          values << "%#{name}%"
-        end
+        add_search_condition(category, name, conditions, values)
 
         where_clause = "WHERE #{conditions.join(" AND ")}"
         values << limit
@@ -223,10 +221,7 @@ module Flare
         conditions.concat(category_conditions)
         values.concat(category_values)
 
-        if name
-          conditions << "s.name LIKE ?"
-          values << "%#{name}%"
-        end
+        add_search_condition(category, name, conditions, values)
 
         where_clause = "WHERE #{conditions.join(" AND ")}"
 
@@ -290,10 +285,7 @@ module Flare
         conditions = ["e.name = ?"]
         values = ["exception"]
 
-        if name
-          conditions << "e.name LIKE ?"
-          values << "%#{name}%"
-        end
+        add_search_condition("exceptions", name, conditions, values)
 
         where_clause = conditions.any? ? "WHERE #{conditions.join(" AND ")}" : ""
         values << limit
@@ -329,10 +321,7 @@ module Flare
         conditions = ["e.name = ?"]
         values = ["exception"]
 
-        if name
-          conditions << "e.name LIKE ?"
-          values << "%#{name}%"
-        end
+        add_search_condition("exceptions", name, conditions, values)
 
         where_clause = conditions.any? ? "WHERE #{conditions.join(" AND ")}" : ""
 
@@ -734,6 +723,36 @@ module Flare
       # Ties on duration, like an unsorted list, read newest first.
       def span_order(sort, newest = "s.created_at DESC")
         sort == "slowest" ? "(s.end_timestamp - s.start_timestamp) DESC, #{newest}" : newest
+      end
+
+      # The properties each category's rows show (span_display_info), so the
+      # search box finds what's on screen and not only the span name.
+      SEARCHED_PROPERTIES = {
+        "queries" => %w[db.statement name db.name code.filepath],
+        "cache" => %w[key store],
+        "views" => %w[identifier code.filepath],
+        "http" => %w[http.url url.full url.path http.target server.address http.host net.peer.name peer.service],
+        "mail" => %w[mailer action subject],
+        "redis" => %w[db.statement],
+        "exceptions" => %w[exception.type exception.message]
+      }.freeze
+
+      def add_search_condition(category, name, conditions, values)
+        return unless name
+
+        table, owner_type = category == "exceptions" ? ["e", "Flare::Event"] : ["s", "Flare::Span"]
+        keys = SEARCHED_PROPERTIES.fetch(category)
+        # Property values are stored as JSON, so quotes and backslashes in the
+        # term have to be escaped the same way to match.
+        value_pattern = "%#{JSON.generate(UTF8.scrub(name))[1...-1]}%"
+        conditions << <<~SQL
+          (#{table}.name LIKE ? OR EXISTS (
+            SELECT 1 FROM flare_properties search_prop
+            WHERE search_prop.owner_type = ? AND search_prop.owner_id = #{table}.id
+              AND search_prop.key IN (#{keys.map { "?" }.join(", ")}) AND search_prop.value LIKE ?
+          ))
+        SQL
+        values.push("%#{name}%", owner_type, *keys, value_pattern)
       end
 
       # Keyed by path, like SQLiteExporter, so storages for different files on
