@@ -50,7 +50,7 @@ Error tracking is inert unless the last `/api/rules` response said `error_tracki
 
 ### Fork Safety
 
-`MetricSpanProcessor` detects forking (Puma workers, Passenger, etc.) inline on every span end, so only while metrics are on. When `$$` changes, it calls `Flare.after_fork` which restarts the `MetricFlusher` timer thread and the rules poll, and resets the error tracker. With metrics off, a forking server has to call `Flare.after_fork` itself. Same pattern as Flipper.
+`MetricSpanProcessor` detects forking (Puma workers, Passenger, etc.) inline on every span end, so only while metrics are on. When `$$` changes, it calls `Flare.after_fork` which restarts the `MetricFlusher` timer thread and the rules poll, and resets the error tracker. Same pattern as Flipper.
 
 ## Setup Flow (CLI + flare-web)
 
@@ -121,10 +121,10 @@ Auto-configured instrumentations:
 - `ActionPack` - controller actions (if ActionController is defined)
 - `ActionView` - view rendering (if ActionView is defined)
 - `ActiveJob` - background jobs (if ActiveJob is defined)
-- `Redis` - Redis commands with their statements (cut down by `RedisStatementProcessor`), when the app loads `opentelemetry-instrumentation-redis`
-- `Sidekiq` - Sidekiq jobs named after the worker class, when the app loads `opentelemetry-instrumentation-sidekiq`
+- `Redis` - Redis commands with their statements (cut down by `RedisStatementProcessor`), when `opentelemetry-instrumentation-redis` is loaded at boot
+- `Sidekiq` - Sidekiq jobs named after the worker class, when `opentelemetry-instrumentation-sidekiq` is loaded at boot
 
-`use_all` also installs any other OTel instrumentation the app has loaded by the time `flare.opentelemetry` runs (Bundler loads Gemfile gems unless `require: false`).
+`use_all` also installs any other OTel instrumentation loaded before `flare.opentelemetry` runs.
 
 Additionally subscribes to specific `ActiveSupport::Notifications` patterns: `sql.active_record`, `instantiation.active_record`, `cache_*.active_support`, `deliver.action_mailer`, `process.action_mailer`, and any custom prefixes (default: `app.*`).
 
