@@ -12,7 +12,8 @@ module Flare
   # structure. Anything it can't read comes out as a placeholder.
   module StoreStatement
     PLACEHOLDER = SqlMask::PLACEHOLDER
-    REDIS_SYSTEM = /redis|valkey/i
+    REDIS_SYSTEMS = %w[redis valkey].freeze
+    REDIS_SYSTEM = /#{REDIS_SYSTEMS.join("|")}/i
     MORE = "..."
     MAX_REDIS_LINES = 10
     MAX_REDIS_BYTES = 16_384

@@ -9,13 +9,13 @@ module Flare
     PER_PAGE = 50
 
     CATEGORIES = {
-      "queries" => { title: "Queries", badge_class: "sql" },
-      "cache" => { title: "Cache", badge_class: "cache" },
-      "views" => { title: "Views", badge_class: "view" },
-      "http" => { title: "HTTP", badge_class: "http" },
-      "mail" => { title: "Mail", badge_class: "mail" },
-      "redis" => { title: "Redis", badge_class: "other" },
-      "exceptions" => { title: "Exceptions", badge_class: "exception" }
+      "queries" => { title: "Queries", label: "Query", badge_class: "sql" },
+      "cache" => { title: "Cache", label: "Cache", badge_class: "cache" },
+      "views" => { title: "Views", label: "View", badge_class: "view" },
+      "http" => { title: "HTTP", label: "HTTP", badge_class: "http" },
+      "mail" => { title: "Mail", label: "Mail", badge_class: "mail" },
+      "redis" => { title: "Redis", label: "Redis", badge_class: "other" },
+      "exceptions" => { title: "Exceptions", label: "Exception", badge_class: "exception" }
     }.freeze
 
     def queries
@@ -95,7 +95,7 @@ module Flare
     end
 
     def category_config
-      CATEGORIES[@category] || { title: "Spans", badge_class: "other" }
+      CATEGORIES[@category] || { title: "Spans", label: "Span", badge_class: "other" }
     end
   end
 end

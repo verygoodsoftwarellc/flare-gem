@@ -45,7 +45,7 @@
   <div class="detail-header">
     <div class="detail-header-left">
       <div class="detail-title">
-        <span class="badge badge-<%= category_config[:badge_class] %>"><%= @category&.singularize&.titleize || "Span" %></span>
+        <span class="badge badge-<%= category_config[:badge_class] %>"><%= category_config[:label] %></span>
         <h1><%= display_name %></h1>
       </div>
       <div class="detail-meta">
