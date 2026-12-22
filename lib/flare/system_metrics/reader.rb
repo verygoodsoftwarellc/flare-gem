@@ -63,9 +63,10 @@ module Flare
 
       private
 
-      # Docker, Podman and Kubernetes each leave a mark; systemd units don't.
+      # Docker, Podman, systemd-nspawn and Kubernetes each leave a mark;
+      # systemd units don't.
       def container_runtime?
-        %w[.dockerenv run/.containerenv].any? { |path| File.exist?(File.join(@root, path)) } ||
+        %w[.dockerenv run/.containerenv run/systemd/container].any? { |path| File.exist?(File.join(@root, path)) } ||
           ENV.key?("KUBERNETES_SERVICE_HOST") || ENV.key?("container")
       end
 
@@ -175,6 +176,7 @@ module Flare
         if @v2
           used = read_int(v2_file("memory.swap.current"))
           limit = read_int(v2_file("memory.swap.max"))
+          return if limit&.zero?
         else
           memsw = read_int(v1_file("memory", "memory.memsw.usage_in_bytes"))
           usage = read_int(v1_file("memory", "memory.usage_in_bytes"))
@@ -183,8 +185,6 @@ module Flare
           memory_limit = read_int(v1_file("memory", "memory.limit_in_bytes"))
           limit = memsw_limit - memory_limit if memsw_limit && memory_limit && memsw_limit < UNLIMITED
         end
-        return if limit&.zero?
-
         total = [limit, host_total].compact.select(&:positive?).min
         Usage.new(used: used, total: total) if used && total
       end

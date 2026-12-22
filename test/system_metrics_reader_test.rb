@@ -116,8 +116,11 @@ class SystemMetricsReaderTest < Minitest::Test
     write "sys/fs/cgroup/cgroup.type", "domain"
     write "sys/fs/cgroup/memory.max", "max"
     write "sys/fs/cgroup/memory.current", GIB.to_s
+    saved = %w[KUBERNETES_SERVICE_HOST container].to_h { |name| [name, ENV.delete(name)] }
 
     assert_equal 6 * GIB, reader.memory_and_swap.first.used
+  ensure
+    saved&.each { |name, value| ENV[name] = value if value }
   end
 
   def test_a_container_that_cannot_swap_sends_no_swap
