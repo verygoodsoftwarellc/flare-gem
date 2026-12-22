@@ -181,7 +181,7 @@ class SystemMetricsReporterTest < Minitest::Test
   end
 
   def test_leaves_the_host_to_a_reporting_agent_but_not_disks_it_does_not_cover
-    @handoff.agent = Flare::SystemMetrics::AgentHandoff::Agent.new("db-1", ["/"])
+    @handoff.agent = Flare::SystemMetrics::AgentHandoff::Agent.new("db-1", ["cpu", "memory", "disk:/"])
     @reader.cpu = Reader::Cpu.new(busy: 0, total: 0, cores: 1)
     @reader.memory = Reader::Usage.new(used: 1, total: 2)
     @reader.disks = [Reader::Disk.new(mount: "/", used: 1, total: 2), Reader::Disk.new(mount: "/data", used: 95, total: 100)]
@@ -192,8 +192,19 @@ class SystemMetricsReporterTest < Minitest::Test
       @storage.drain.keys.map { |key| [key.service, key.target, key.operation] }.sort
   end
 
+  def test_sends_what_an_agent_could_not_read_under_its_name
+    @handoff.agent = Flare::SystemMetrics::AgentHandoff::Agent.new("db-1", ["disk:/"])
+    @reader.memory = Reader::Usage.new(used: 1, total: 4)
+    @reader.disks = [Reader::Disk.new(mount: "/", used: 1, total: 2)]
+
+    @reporter.record(@storage, bucket: BUCKET)
+
+    assert_equal [["db-1", "memory", "total_bytes"], ["db-1", "memory", "used_pct"]],
+      @storage.drain.keys.map { |key| [key.service, key.target, key.operation] }.sort
+  end
+
   def test_cpu_is_back_on_the_first_flush_after_the_agent_stops
-    @handoff.agent = Flare::SystemMetrics::AgentHandoff::Agent.new("db-1", [])
+    @handoff.agent = Flare::SystemMetrics::AgentHandoff::Agent.new("db-1", ["cpu"])
     @reader.cpu = Reader::Cpu.new(busy: 0, total: 0, cores: 1)
     @reporter.record(@storage, bucket: BUCKET)
 

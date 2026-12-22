@@ -6,9 +6,9 @@ module Flare
   module SystemMetrics
     # flare-cli agent, on this machine and reporting to the same place,
     # rewrites a file each minute it delivers: the host name it reports and
-    # the disks it covers. While that file is fresh, the app leaves host
-    # metrics to the agent, so the box shows once, under the agent's name,
-    # and sends only disks the agent doesn't cover, under that same name.
+    # what it sent (cpu, memory, swap, disk:/). While that file is fresh, the
+    # app leaves those to the agent, so the box shows once, under the agent's
+    # name, and sends only the rest, under that same name.
     #
     # Only the agent and root can write in /run/flare-agent. An app in a
     # container has its own /run, so it keeps reporting the container. An
@@ -19,7 +19,7 @@ module Flare
       FRESH = 150 # two of the agent's minutes, and some slack
       MAX_BYTES = 64 * 1024
 
-      Agent = Struct.new(:hostname, :disks)
+      Agent = Struct.new(:hostname, :targets)
 
       def initialize(name, dir: DIR)
         @path = File.join(dir, "flare-system-metrics-#{name}.json")
@@ -34,7 +34,7 @@ module Flare
         hostname = data["hostname"] if data.is_a?(Hash)
         return unless hostname.is_a?(String) && !hostname.empty?
 
-        Agent.new(hostname, Array(data["disks"]).grep(String))
+        Agent.new(hostname, Array(data["targets"]).grep(String))
       rescue SystemCallError, IOError, JSON::ParserError
         nil
       end

@@ -69,35 +69,35 @@ module Flare
           end
 
           bucket = Time.utc(bucket.year, bucket.month, bucket.day, bucket.hour, bucket.min, 0)
+          # While an agent reports this host, send only what it didn't (a
+          # disk only the app watches, say), under its name.
           agent = @handoff.agent
-          return record_beside(agent, storage, bucket) if agent
+          hostname = agent ? self.class.fit(agent.hostname, MAX_HOSTNAME) : @hostname
+          sent = agent ? agent.targets : []
 
-          record_cpu(storage, bucket)
+          if sent.include?("cpu")
+            # Kept current, so CPU is back on the first flush after the agent stops.
+            @previous_cpu = @reader.cpu
+          else
+            record_cpu(storage, bucket, hostname)
+          end
           memory, swap = @reader.memory_and_swap
-          record_usage(storage, bucket, "memory", memory)
-          record_usage(storage, bucket, "swap", swap)
-          @reader.disks.each { |disk| record_usage(storage, bucket, "disk:#{disk.mount}", disk) }
+          record_usage(storage, bucket, hostname, "memory", memory) unless sent.include?("memory")
+          record_usage(storage, bucket, hostname, "swap", swap) unless sent.include?("swap")
+          @reader.disks.each do |disk|
+            target = self.class.fit("disk:#{disk.mount}", MAX_TARGET)
+            record_usage(storage, bucket, hostname, target, disk) unless sent.include?(target)
+          end
         end
       end
 
       private
 
-      # Sends only the disks the agent doesn't cover, under its name. Keeps
-      # the CPU reading current, so CPU is back on the first flush after the
-      # agent stops.
-      def record_beside(agent, storage, bucket)
-        @previous_cpu = @reader.cpu
-        hostname = self.class.fit(agent.hostname, MAX_HOSTNAME)
-        @reader.disks.each do |disk|
-          record_usage(storage, bucket, "disk:#{disk.mount}", disk, hostname: hostname) unless agent.disks.include?(disk.mount)
-        end
-      end
-
       # Share of the CPU time available since the last flush. The first
       # flush (and the first after taking over the lock) has nothing to
       # compare with. A cgroup can burst past its quota for a moment, so
       # it's capped at 100%.
-      def record_cpu(storage, bucket)
+      def record_cpu(storage, bucket, hostname)
         cpu = @reader.cpu
         previous = @previous_cpu
         @previous_cpu = cpu
@@ -107,23 +107,23 @@ module Flare
         busy = cpu.busy - previous.busy
         return unless total.positive? && busy >= 0
 
-        gauge(storage, bucket, "cpu", "used_pct", [busy * 10_000 / total, 10_000].min)
-        gauge(storage, bucket, "cpu", "millicores", (cpu.cores * 1000).round)
+        gauge(storage, bucket, hostname, "cpu", "used_pct", [busy * 10_000 / total, 10_000].min)
+        gauge(storage, bucket, hostname, "cpu", "millicores", (cpu.cores * 1000).round)
 
         periods = cpu.periods.to_i - previous.periods.to_i
         throttled = cpu.throttled.to_i - previous.throttled.to_i
-        gauge(storage, bucket, "cpu", "throttled_pct", [throttled * 10_000 / periods, 10_000].min) if cpu.periods && periods.positive? && throttled >= 0
+        gauge(storage, bucket, hostname, "cpu", "throttled_pct", [throttled * 10_000 / periods, 10_000].min) if cpu.periods && periods.positive? && throttled >= 0
       end
 
-      def record_usage(storage, bucket, target, usage, hostname: @hostname)
+      def record_usage(storage, bucket, hostname, target, usage)
         return unless usage && usage.total.to_i.positive?
 
         used = usage.used.clamp(0, usage.total)
-        gauge(storage, bucket, target, "used_pct", used * 10_000 / usage.total, hostname: hostname)
-        gauge(storage, bucket, target, "total_bytes", usage.total, hostname: hostname)
+        gauge(storage, bucket, hostname, target, "used_pct", used * 10_000 / usage.total)
+        gauge(storage, bucket, hostname, target, "total_bytes", usage.total)
       end
 
-      def gauge(storage, bucket, target, operation, value, hostname: @hostname)
+      def gauge(storage, bucket, hostname, target, operation, value)
         key = MetricKey.new(bucket: bucket, namespace: NAMESPACE, service: hostname, target: self.class.fit(target, MAX_TARGET), operation: operation)
         storage.add(key, count: 1, sum_ms: value.to_i)
       end
