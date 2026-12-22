@@ -235,8 +235,8 @@ Flare uses [OpenTelemetry](https://opentelemetry.io/) for instrumentation. It au
 - `OpenTelemetry::Instrumentation::ActionView` - View rendering
 - `OpenTelemetry::Instrumentation::ActiveJob` - Background jobs
 - `OpenTelemetry::Instrumentation::Net::HTTP` - Outgoing HTTP calls
-- `OpenTelemetry::Instrumentation::Redis` - Redis commands, when your app uses `opentelemetry-instrumentation-redis`
-- `OpenTelemetry::Instrumentation::Sidekiq` - Sidekiq jobs, when your app uses `opentelemetry-instrumentation-sidekiq`
+- `OpenTelemetry::Instrumentation::Redis` - Redis commands, when your app loads `opentelemetry-instrumentation-redis`
+- `OpenTelemetry::Instrumentation::Sidekiq` - Sidekiq jobs, when your app loads `opentelemetry-instrumentation-sidekiq`
 
 Spans are stored in a local SQLite database (`db/flare.sqlite3` by default) and automatically pruned based on retention settings.
 

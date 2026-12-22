@@ -30,11 +30,11 @@ The dashboard at `/flare` reads from this SQLite database to show requests, jobs
 Metrics are lightweight aggregated counters computed from spans in-memory. The `MetricSpanProcessor` (an OTel span processor) extracts metrics from every span as it finishes, bucketed by minute into a `MetricStorage` (thread-safe `Concurrent::Map`). Categories:
 
 - **web** - HTTP requests (namespace=web, service=rails, target=controller#action or `Flare.transaction_name`, operation=status class)
-- **job** - Root consumer spans (namespace=job, service=`messaging.system` such as active_job/sidekiq, target=job class, operation=span name (`perform` when `Flare.transaction_name` sets the target))
+- **job** - Root consumer spans (namespace=job, service=`messaging.system` such as active_job/sidekiq, target=job class, operation=`code.function`, else span name (`perform` when `Flare.transaction_name` sets the target))
 - **db** - Database queries (namespace=db, service=sqlite/postgresql/etc, target=table, operation=SELECT/INSERT/etc)
 - **http** - Outgoing HTTP calls (namespace=http, service=host, target=VERB+path, operation=status class). Paths default to `*` to prevent cardinality explosion; see HTTP Metrics Path Config below.
 - **cache** - `cache_*.active_support` spans (namespace=cache, service=store such as redis/memcache/solid_cache, target and operation=read.hit/read.miss/write/delete/exist.hit/exist.miss/fetch_hit)
-- **view** - `render_*.action_view` spans (namespace=view, service=actionview, target=template path under `app/views/`, operation=template/partial/collection/layout)
+- **view** - `render_*.action_view` spans (namespace=view, service=actionview, target=template path with anything up to `app/views/` stripped, operation=template/partial/collection/layout)
 
 The `MetricFlusher` drains the storage every 60s and the `MetricSubmitter` posts gzipped JSON to `POST {url}/api/metrics` with `Authorization: Bearer {FLARE_KEY}`. Only runs if both `url` and `key` are configured.
 
@@ -50,7 +50,7 @@ Error tracking is inert unless the last `/api/rules` response said `error_tracki
 
 ### Fork Safety
 
-The gem detects forking (Puma workers, Passenger, etc.) inline on every span end. When `$$` changes, it calls `Flare.after_fork` which restarts the `MetricFlusher` timer thread and the rules poll, and resets the error tracker. Same pattern as Flipper.
+`MetricSpanProcessor` detects forking (Puma workers, Passenger, etc.) inline on every span end, so only while metrics are on. When `$$` changes, it calls `Flare.after_fork` which restarts the `MetricFlusher` timer thread and the rules poll, and resets the error tracker. With metrics off, a forking server has to call `Flare.after_fork` itself. Same pattern as Flipper.
 
 ## Setup Flow (CLI + flare-web)
 
@@ -77,7 +77,7 @@ Adds `.env` and `/db/flare.sqlite3*` to `.gitignore` if not already present.
 ## Key Configuration
 
 - `FLARE_KEY` - API key for metrics submission (set via env var or Rails credentials at `flare.key`)
-- `FLARE_URL` - Base URL for everything the app sends to Flare (defaults to `https://ingest.flare.am`, overridable via env var or credentials at `flare.url`)
+- `FLARE_URL` - Base URL for Flare's API (defaults to `https://ingest.flare.am`, overridable via env var or credentials at `flare.url`)
 - `FLARE_HOST` - Used only by the CLI for the auth flow (defaults to `https://flare.am`)
 - `FLARE_DEBUG` - Set to `1` to enable debug logging
 
@@ -121,10 +121,10 @@ Auto-configured instrumentations:
 - `ActionPack` - controller actions (if ActionController is defined)
 - `ActionView` - view rendering (if ActionView is defined)
 - `ActiveJob` - background jobs (if ActiveJob is defined)
-- `Redis` - Redis commands with their statements (cut down by `RedisStatementProcessor`), when the app's bundle has `opentelemetry-instrumentation-redis`
-- `Sidekiq` - Sidekiq jobs named after the worker class, when the app's bundle has `opentelemetry-instrumentation-sidekiq`
+- `Redis` - Redis commands with their statements (cut down by `RedisStatementProcessor`), when the app loads `opentelemetry-instrumentation-redis`
+- `Sidekiq` - Sidekiq jobs named after the worker class, when the app loads `opentelemetry-instrumentation-sidekiq`
 
-`use_all` also installs any other OTel instrumentation gem in the app's bundle.
+`use_all` also installs any other OTel instrumentation the app has loaded by the time `flare.opentelemetry` runs (Bundler loads Gemfile gems unless `require: false`).
 
 Additionally subscribes to specific `ActiveSupport::Notifications` patterns: `sql.active_record`, `instantiation.active_record`, `cache_*.active_support`, `deliver.action_mailer`, `process.action_mailer`, and any custom prefixes (default: `app.*`).
 
