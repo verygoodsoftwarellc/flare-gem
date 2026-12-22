@@ -388,6 +388,20 @@ class DoctorCommandTest < Minitest::Test
     assert_includes out, "looks good"
   end
 
+  def test_shows_what_this_machine_would_send_as_system_metrics
+    out, = capture_io { Flare::DoctorCommand.new.run }
+
+    assert_match(/System metrics for .+: .*disk \/ \d+%/, out)
+  end
+
+  def test_sizes_under_a_gigabyte_read_in_megabytes
+    doctor = Flare::DoctorCommand.new
+
+    assert_equal "512 MB", doctor.send(:size_label, 512 * 1024**2)
+    assert_equal "2 GB", doctor.send(:size_label, 2 * 1024**3)
+    assert_equal "1.5 GB", doctor.send(:size_label, 1536 * 1024**2)
+  end
+
   # The rule a new Rails app's .gitignore has.
   def test_accepts_env_rule_from_a_new_rails_app
     File.write(File.join(@dir, ".env"), "FLARE_KEY=test_key\n")

@@ -28,6 +28,7 @@ require_relative "flare/upload_url_pool"
 require_relative "flare/trace_exporter"
 require_relative "flare/rule_manager"
 require_relative "flare/trace_health_reporter"
+require_relative "flare/system_metrics/reporter"
 require_relative "flare/error_tracker"
 require_relative "flare/error_uploader"
 require_relative "flare/error_message"
@@ -512,7 +513,7 @@ module Flare
         storage: @metric_storage,
         submitter: submitter,
         interval: configuration.metrics_flush_interval,
-        health_reporters: [@trace_health_reporter, error_tracker].compact
+        health_reporters: [@trace_health_reporter, error_tracker, system_metrics_reporter].compact
       )
       @metric_flusher.start
       log "Metrics flusher started (interval=#{configuration.metrics_flush_interval}s)"
@@ -521,6 +522,19 @@ module Flare
     else
       log "Metrics submission not configured (missing url or key)"
     end
+  end
+
+  def system_metrics_reporter
+    return unless configuration.system_metrics_enabled
+
+    @system_metrics_reporter ||= SystemMetrics::Reporter.new(
+      api_key: configuration.key,
+      hostname: configuration.hostname,
+      project: service_name_for_app,
+      environment: rails_env_name,
+      # Heroku's /proc/stat is a host shared with other customers' dynos.
+      reader: SystemMetrics::Reader.new(disk_paths: configuration.system_metrics_disks, host_cpu: !ENV.key?("DYNO"))
+    )
   end
 
   # Payload transformers for different notification types

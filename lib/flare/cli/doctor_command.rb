@@ -2,6 +2,8 @@
 
 require_relative "output"
 require_relative "project"
+require_relative "../configuration"
+require_relative "../system_metrics/reader"
 
 module Flare
   class DoctorCommand
@@ -17,6 +19,7 @@ module Flare
       results << check_key
       results << check_gitignore
       results << check_database if spans_expected?
+      show_system_metrics
 
       puts
       if results.all?
@@ -27,6 +30,39 @@ module Flare
     end
 
     private
+
+    # What this machine would send as system metrics with default settings
+    # (the doctor doesn't load the app's initializer), so a run on a server
+    # shows it's readable there. Informational: it never fails the doctor.
+    def show_system_metrics
+      config = Configuration.new
+      return puts("  #{warn_mark} System metrics are off (FLARE_SYSTEM_METRICS=0)") unless config.system_metrics_enabled
+
+      reader = SystemMetrics::Reader.new(disk_paths: config.system_metrics_disks)
+      parts = []
+      memory, = reader.memory_and_swap
+      parts << "memory #{usage_percent(memory)} of #{size_label(memory.total)}" if memory
+      reader.disks.each { |disk| parts << "disk #{disk.mount} #{usage_percent(disk)}" }
+
+      if parts.empty?
+        puts "  #{warn_mark} System metrics: nothing readable on this machine"
+      else
+        puts "  #{checkmark} System metrics for #{config.hostname}: #{parts.join(", ")} (default settings)"
+      end
+    rescue StandardError
+      puts "  #{warn_mark} System metrics: couldn't read this machine"
+    end
+
+    def usage_percent(usage)
+      "#{(usage.used * 100.0 / usage.total).round}%"
+    end
+
+    # "512 MB", "1.5 GB".
+    def size_label(bytes)
+      return "#{(bytes / 1024.0**2).round} MB" if bytes < 1024**3
+
+      "#{(bytes / 1024.0**3).round(1).to_s.delete_suffix(".0")} GB"
+    end
 
     def check_initializer
       path = File.join(Dir.pwd, "config/initializers/flare.rb")

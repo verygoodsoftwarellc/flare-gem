@@ -150,8 +150,27 @@ Flare.configure do |config|
   # (default: FLARE_REVISION, then your platform's commit variable, a
   # REVISION file, or git rev-parse HEAD)
   config.revision = ENV["MY_BUILD_SHA"]
+
+  # Send CPU, memory, swap and disk use (see below) (default: true)
+  config.system_metrics_enabled = true
+
+  # Paths whose disks are reported (default: / and your app's root)
+  config.system_metrics_disks = ["/", "/data"]
+
+  # What this host is called in Flare, on its system metrics and errors
+  # (default: FLARE_HOSTNAME, then Heroku's DYNO, Render's
+  # RENDER_INSTANCE_ID, then the system hostname)
+  config.hostname = "web-1"
 end
 ```
+
+### System metrics
+
+With metrics on, Flare sends what the machine your app runs on is using once a minute: CPU, memory, swap and each disk in `config.system_metrics_disks`. One process per host sends them, whichever holds a lock file in the tmp dir, so ten Puma workers and a Sidekiq process on one server report it once. If that process exits, another takes over within a minute.
+
+In a container with a CPU or memory limit (Docker, Kubernetes, Heroku), the numbers are against that limit, since that's where it gets throttled or killed. CPU also reports how often the container was throttled. Memory leaves out file cache the kernel can drop, the way `docker stats` and Kubernetes count it. Without a limit, it's the whole host. Linux only; macOS sends disks alone.
+
+If [`flare-cli agent`](https://github.com/verygoodsoftwarellc/flare-cli#host-metrics-agent) is installed on the same server with the same key, project and environment, the app leaves host metrics to it while it's delivering them, so the server shows up once, under the agent's name. Anything the agent doesn't send, like a disk in `config.system_metrics_disks` it doesn't watch, is still sent, under that name. If the agent stops, the app picks the host back up within a minute, or within a few if the agent can't reach Flare. `FLARE_SYSTEM_METRICS=0` turns them off in the app entirely.
 
 ### Ignored errors
 
