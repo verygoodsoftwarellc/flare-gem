@@ -133,6 +133,32 @@ class StorageTest < Minitest::Test
     end
   end
 
+  def test_redis_lists_client_spans_from_a_redis_system
+    with_storage do |storage, path|
+      spans = {
+        "set" => ["SET", "client", { "db.system" => "redis", "db.statement" => "SET user:?", "net.peer.name" => "127.0.0.1", "net.peer.port" => 4379 }],
+        "get" => ["GET", "client", { "db.system" => "redis", "db.statement" => "GET user:?", "net.peer.name" => "127.0.0.1", "net.peer.port" => 4379 }],
+        "pipelined" => ["PIPELINED", "client", { "db.system" => "redis", "db.statement" => "INCR ?\nEXPIRE ?", "net.peer.name" => "127.0.0.1", "net.peer.port" => 4379 }],
+        "valkey" => ["GET", "client", { "db.system" => "valkey", "db.statement" => "GET user:?" }],
+        "http" => ["GET", "client", { "http.request.method" => "GET", "server.address" => "127.0.0.1", "url.path" => "/json" }],
+        "postgres" => ["SELECT", "client", { "db.system" => "postgresql", "db.statement" => "SELECT 1" }],
+        "notification" => ["app.redis_sync", "internal", { "endpoint" => "/sync" }],
+      }
+      db = SQLite3::Database.new(path)
+      spans.each do |span_id, (name, kind, properties)|
+        db.execute("INSERT INTO flare_spans (name, kind, span_id, trace_id, parent_span_id, start_timestamp, end_timestamp, created_at, updated_at) VALUES (?, ?, ?, 't', 'p', 1, 2, 'now', 'now')", [name, kind, span_id])
+        owner_id = db.last_insert_row_id
+        properties.each do |key, value|
+          db.execute("INSERT INTO flare_properties (key, value, value_type, owner_type, owner_id, created_at, updated_at) VALUES (?, ?, 0, 'Flare::Span', ?, 'now', 'now')", [key, JSON.generate(value), owner_id])
+        end
+      end
+      db.close
+
+      assert_equal %w[get pipelined set valkey], storage.list_spans_by_category("redis").map { |span| span[:span_id] }.sort
+      assert_equal 4, storage.count_spans_by_category("redis")
+    end
+  end
+
   def test_count_queries_by_trace_batches_trace_ids_under_old_sqlite_bind_limits
     with_storage do |storage, path|
       insert_span(path, "sql.active_record", Time.now)

@@ -3,6 +3,8 @@
 require "sqlite3"
 require "json"
 
+require_relative "../store_statement"
+
 module Flare
   module Storage
     class SQLite < Base
@@ -133,7 +135,7 @@ module Flare
         "views" => ["render_template.action_view", "render_partial.action_view", "render_layout.action_view", "render_collection.action_view"],
         "http" => [], # Handled specially via kind and properties
         "mail" => ["deliver.action_mailer", "process.action_mailer"],
-        "redis" => ["redis"],
+        "redis" => [], # Handled specially via kind and db.system
         "exceptions" => [] # Handled specially via events
       }.freeze
 
@@ -699,7 +701,9 @@ module Flare
 
       # SQL join, conditions and bind values that select a category's spans by
       # name. Queries also leave out transaction statements and what Active
-      # Record names its own bookkeeping. HTTP goes by kind and properties.
+      # Record names its own bookkeeping. HTTP and Redis go by kind and
+      # properties: their instrumentations name client spans by method or
+      # command ("GET"), never by library.
       def category_filter(category)
         if category == "http"
           method_exists = <<~SQL
@@ -710,6 +714,18 @@ module Flare
             )
           SQL
           return ["", ["s.kind = ?", method_exists], ["client", *HTTP_METHOD_KEYS]]
+        end
+
+        if category == "redis"
+          system_matches = <<~SQL
+            EXISTS (
+              SELECT 1 FROM flare_properties system_prop
+              WHERE system_prop.owner_type = 'Flare::Span' AND system_prop.owner_id = s.id
+                AND system_prop.key = 'db.system'
+                AND (#{StoreStatement::REDIS_SYSTEMS.map { "system_prop.value LIKE ?" }.join(" OR ")})
+            )
+          SQL
+          return ["", ["s.kind = ?", system_matches], ["client", *StoreStatement::REDIS_SYSTEMS.map { |system| "%#{system}%" }]]
         end
 
         patterns = SPAN_CATEGORIES.fetch(category)
