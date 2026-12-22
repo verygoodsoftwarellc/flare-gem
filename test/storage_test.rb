@@ -214,7 +214,7 @@ class StorageTest < Minitest::Test
 
   def test_setup_adds_the_trace_and_parent_index_to_an_existing_database
     with_storage do |_storage, path|
-      SQLite3::Database.new(path).tap { |db| db.execute("DROP INDEX idx_spans_trace_id_parent_span_id") }.close
+      SQLite3::Database.new(path).tap { |db| db.execute("DROP INDEX IF EXISTS idx_spans_trace_id_parent_span_id") }.close
 
       Flare::Storage::SQLite.new(path).send(:setup_database)
 

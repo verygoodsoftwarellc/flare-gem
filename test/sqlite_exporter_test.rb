@@ -286,7 +286,7 @@ class SQLiteExporterTest < Minitest::Test
 
   def test_export_adds_the_trace_and_parent_index_to_an_existing_database
     @exporter.export([mock_span_data])
-    SQLite3::Database.new(@db_path).tap { |db| db.execute("DROP INDEX idx_spans_trace_id_parent_span_id") }.close
+    SQLite3::Database.new(@db_path).tap { |db| db.execute("DROP INDEX IF EXISTS idx_spans_trace_id_parent_span_id") }.close
 
     Flare::SQLiteExporter.new(@db_path).export([mock_span_data(span_id: "span456")])
 
