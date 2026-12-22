@@ -29,10 +29,12 @@ The dashboard at `/flare` reads from this SQLite database to show requests, jobs
 
 Metrics are lightweight aggregated counters computed from spans in-memory. The `MetricSpanProcessor` (an OTel span processor) extracts metrics from every span as it finishes, bucketed by minute into a `MetricStorage` (thread-safe `Concurrent::Map`). Categories:
 
-- **web** - HTTP requests (namespace=web, service=rails, target=controller, operation=method)
-- **background** - Jobs (namespace=background, service=activejob/sidekiq, target=job class, operation=action)
+- **web** - HTTP requests (namespace=web, service=rails, target=controller#action or `Flare.transaction_name`, operation=status class)
+- **job** - Root consumer spans (namespace=job, service=`messaging.system` such as active_job/sidekiq, target=job class, operation=`code.function`, else span name (`perform` when `Flare.transaction_name` sets the target))
 - **db** - Database queries (namespace=db, service=sqlite/postgresql/etc, target=table, operation=SELECT/INSERT/etc)
 - **http** - Outgoing HTTP calls (namespace=http, service=host, target=VERB+path, operation=status class). Paths default to `*` to prevent cardinality explosion; see HTTP Metrics Path Config below.
+- **cache** - `cache_*.active_support` spans (namespace=cache, service=store such as redis/memcache/solid_cache, target and operation=read.hit/read.miss/write/delete/exist.hit/exist.miss/fetch_hit)
+- **view** - `render_*.action_view` spans (namespace=view, service=actionview, target=template path with anything up to `app/views/` stripped, operation=template/partial/collection/layout)
 
 The `MetricFlusher` drains the storage every 60s and the `MetricSubmitter` posts gzipped JSON to `POST {url}/api/metrics` with `Authorization: Bearer {FLARE_KEY}`. Only runs if both `url` and `key` are configured.
 
@@ -42,9 +44,13 @@ Web and job metrics also send `latency_buckets` (counts in the 17 fixed buckets 
 
 Error tracking is inert unless the last `/api/rules` response said `error_tracking: true`. `ErrorTracker` gets errors from `Rails.error` (subscribed after initializers), `Flare.report(e, context: {})`, and failed web/job spans whose exception the reporter didn't see (`ErrorTracker::SpanExceptionCapture` is prepended to the OTel SDK span to keep the exception object). Each exception object counts once. Fingerprint = class + top 3 app frames, file and method only (`error_fingerprint.rb`). Counts flush with metrics as namespace `error` rows (service = class, target = fingerprint, operation = where, error_count = unhandled), max 100 fingerprints per flush. One sample per new fingerprint waits (max 20); the rules poll asks for URLs with `Flare-Error-Samples`, then `ErrorUploader` PUTs to R2 and POSTs `/api/errors`. `config.ignore_errors` is the one ignore list for both errors and metrics; its defaults include Honeybadger-style noise (routing errors, `RecordNotFound`, …). Sample messages go through `ErrorMessage` per `config.error_messages`: `:filtered` (default) keeps values and takes out secret and PII shapes (reusing `ExportFilter` for URLs, auth and `filter_parameters` pairs); `:strict` keeps only plain words and code. Both collapse inspect output to `#<Class>`.
 
+### Heartbeats
+
+`Flare.heartbeat` POSTs one beat per run to `{url}/api/heartbeats` and never raises into the job. It sends nothing when Flare or metrics are off or `url`/`key` is missing. See README → Heartbeats for statuses, retries and schedule options.
+
 ### Fork Safety
 
-The gem detects forking (Puma workers, Passenger, etc.) inline on every span end. When `$$` changes, it calls `Flare.after_fork` which restarts the `MetricFlusher` timer thread. Same pattern as Flipper.
+`MetricSpanProcessor` detects forking (Puma workers, Passenger, etc.) inline on every span end, so only while metrics are on. When `$$` changes, it calls `Flare.after_fork` which restarts the `MetricFlusher` timer thread and the rules poll, and resets the error tracker. Same pattern as Flipper.
 
 ## Setup Flow (CLI + flare-web)
 
@@ -71,7 +77,7 @@ Adds `.env` and `/db/flare.sqlite3*` to `.gitignore` if not already present.
 ## Key Configuration
 
 - `FLARE_KEY` - API key for metrics submission (set via env var or Rails credentials at `flare.key`)
-- `FLARE_URL` - Metrics endpoint (defaults to `https://flare.am`, overridable via env var or credentials at `flare.url`)
+- `FLARE_URL` - Base URL for Flare's API (defaults to `https://ingest.flare.am`, overridable via env var or credentials at `flare.url`)
 - `FLARE_HOST` - Used only by the CLI for the auth flow (defaults to `https://flare.am`)
 - `FLARE_DEBUG` - Set to `1` to enable debug logging
 
@@ -79,7 +85,7 @@ The engine loads `FLARE_KEY` from Rails credentials automatically if the env var
 
 ### HTTP Metrics Path Config
 
-Outgoing HTTP paths default to `VERB *` per host to prevent high-cardinality metric keys (e.g., slug-based URLs). Users opt-in to path detail per host via `HttpMetricsConfig` DSL with `allow` (use `normalize_path`) and `map` (custom replacement). First match wins. Built-in defaults cover `flare.am` and `www.flippercloud.io`. User config merges with defaults (never replaces).
+Outgoing HTTP paths default to `VERB *` per host to prevent high-cardinality metric keys (e.g., slug-based URLs). Users opt-in to path detail per host via `HttpMetricsConfig` DSL with `allow` (use `normalize_path`) and `map` (custom replacement). First match wins. Built-in defaults track `/api/metrics` on `flare.am` and `ingest.flare.am`, and the adapter paths on `www.flippercloud.io`. User config merges with defaults (never replaces).
 
 ```ruby
 Flare.configure do |config|
@@ -104,7 +110,7 @@ The `Flare::Engine` runs initializers in a specific order:
 2. `flare.static_assets` - serves `/flare-assets` from engine's `public/` directory
 3. `flare.opentelemetry` (before `build_middleware_stack`) - configures OTel SDK and instrumentations so Rack/ActionPack middleware gets inserted
 4. `flare.routes` (before `add_routing_paths`) - auto-mounts engine at `/flare` in development/test
-5. `config.after_initialize` - subscribes to any `subscribe_patterns` the app's initializers added, and starts the `MetricFlusher` (after user initializers have run so config is applied)
+5. `config.after_initialize` - subscribes to any `subscribe_patterns` the app's initializers added, starts the rules poll and the `MetricFlusher`, and subscribes to `Rails.error` (after user initializers have run so config is applied)
 
 ## OTel Instrumentations
 
@@ -115,6 +121,10 @@ Auto-configured instrumentations:
 - `ActionPack` - controller actions (if ActionController is defined)
 - `ActionView` - view rendering (if ActionView is defined)
 - `ActiveJob` - background jobs (if ActiveJob is defined)
+- `Redis` - Redis commands with their statements (cut down by `RedisStatementProcessor`), when `opentelemetry-instrumentation-redis` is loaded at boot
+- `Sidekiq` - Sidekiq jobs named after the worker class, when `opentelemetry-instrumentation-sidekiq` is loaded at boot
+
+`use_all` also installs any other OTel instrumentation loaded before `flare.opentelemetry` runs.
 
 Additionally subscribes to specific `ActiveSupport::Notifications` patterns: `sql.active_record`, `instantiation.active_record`, `cache_*.active_support`, `deliver.action_mailer`, `process.action_mailer`, and any custom prefixes (default: `app.*`).
 
@@ -124,7 +134,7 @@ Users instrument their code with `ActiveSupport::Notifications.instrument("app.w
 
 ## CLI
 
-`exe/flare` - entry point. Commands: `setup`, `doctor`, `status`, `requests`, `request`, `nplus1`, `version`, `help`.
+`exe/flare` - entry point. Commands: `setup`, `connect`, `doctor`, `status`, `requests`, `request`, `nplus1`, `version`, `help`.
 
 `--force` flag on setup re-runs auth even if `FLARE_KEY` exists in `.env`.
 

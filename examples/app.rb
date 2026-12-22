@@ -105,7 +105,7 @@ class HomeController < ActionController::Base
   def api
     # Simulate SQL query
     ActiveSupport::Notifications.instrument("sql.active_record", sql: "SELECT * FROM users WHERE id = 1", name: "User Load") do
-      ActiveSupport::Notifications.instrument("foo.bar", baz: "wick") do
+      ActiveSupport::Notifications.instrument("app.load_user", user_id: 1) do
         sleep 0.005
       end
     end
@@ -124,7 +124,7 @@ class HomeController < ActionController::Base
   end
 
   def slow
-    ActiveSupport::Notifications.instrument("slow_operation.app", operation: "heavy_computation") do
+    ActiveSupport::Notifications.instrument("app.slow_operation", operation: "heavy_computation") do
       sleep 0.5
     end
     render plain: "Done after 500ms"
