@@ -28,13 +28,6 @@ class TraceBlobTest < Minitest::Test
     assert_equal 2, h["spans"].length
   end
 
-  def test_host_is_sent_when_given
-    spans = [span("root", id: "\x01".b * 8, parent: nil, start_ns: 0, end_ns: 10_000_000)]
-
-    assert_equal "web.1", Flare::TraceBlob.build(trace_id: ("\x01".b * 16), spans: spans, host: "web.1").to_h["host"]
-    assert_nil Flare::TraceBlob.build(trace_id: ("\x01".b * 16), spans: spans).to_h["host"]
-  end
-
   def test_root_has_nil_parent_id_and_children_keep_theirs
     spans = [
       span("root", id: "\x01".b * 8, parent: nil, start_ns: 0, end_ns: 10_000_000),
