@@ -45,6 +45,11 @@ module Flare
     # people know, and Render's is a pod name that changes each deploy.
     HOSTNAME_VARIABLES = %w[FLARE_HOSTNAME DYNO RENDER_INSTANCE_ID].freeze
 
+    # Heroku's short-lived dynos: `heroku run`, Scheduler and release phase,
+    # numbered at random from four digits where a Procfile's count up from 1
+    # (so a "scheduler.1" in a Procfile isn't one), and builds, all "dyno".
+    ONE_OFF_DYNO = /\A(?:dyno|(?:release|run|scheduler)\.\d{4,})\z/
+
     # Metrics HTTP submission settings
     attr_accessor :url        # URL of the Flare metrics service
     attr_accessor :key        # API key for authentication
@@ -161,6 +166,13 @@ module Flare
     # Kamal's container or Fly's machine, else the system's.
     def hostname
       @hostname || HOSTNAME_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || kamal_hostname || fly_hostname || ClientHeaders.hostname
+    end
+
+    # One-off dynos send no system metrics: each run has a new name, so every
+    # scheduled job would add a host to Flare that's gone a moment later.
+    def one_off_dyno?
+      dyno = ENV["DYNO"].to_s
+      ONE_OFF_DYNO.match?(dyno.empty? ? ClientHeaders.hostname : dyno)
     end
 
     def database_path
