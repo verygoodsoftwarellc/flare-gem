@@ -287,7 +287,39 @@ class SystemMetricsReaderTest < Minitest::Test
     assert_equal [], Flare::SystemMetrics::Reader.new(root: @root, disk_paths: ["/definitely/not/here"]).disks
   end
 
+  def test_disks_leave_out_a_read_only_filesystem
+    mountinfo "ro,nosuid - ext4 /dev/loop10 ro"
+
+    assert_equal [], root_disks
+  end
+
+  def test_disks_keep_a_read_only_mount_of_a_writable_filesystem
+    mountinfo "ro,relatime - overlay overlay rw,lowerdir=/var/lib/docker"
+
+    assert_equal ["/"], root_disks.map(&:mount)
+  end
+
+  def test_disks_go_by_the_last_filesystem_mounted_there
+    mountinfo "ro - ext4 /dev/loop10 ro", "rw - ext4 /dev/sda1 rw"
+
+    assert_equal ["/"], root_disks.map(&:mount)
+  end
+
+  def test_disks_with_a_mount_whose_name_is_not_valid_text
+    mountinfo "ro - ext4 /dev/loop10 ro", at: "/caf\xE9"
+
+    assert_equal ["/"], root_disks.map(&:mount)
+  end
+
   private
+
+  def root_disks
+    Flare::SystemMetrics::Reader.new(root: @root, disk_paths: ["/"]).disks
+  end
+
+  def mountinfo(*mounts, at: "/")
+    write "proc/self/mountinfo", mounts.map { |mount| "2559 616 7:10 / #{at} #{mount}\n" }.join
+  end
 
   def reader
     Flare::SystemMetrics::Reader.new(root: @root, disk_paths: [], clock: -> { @now })

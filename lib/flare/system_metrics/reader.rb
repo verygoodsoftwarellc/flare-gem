@@ -58,7 +58,7 @@ module Flare
       end
 
       def disks
-        @df_hung ? [] : df(@disk_paths)
+        @df_hung ? [] : without_read_only(df(@disk_paths))
       end
 
       private
@@ -239,6 +239,19 @@ module Flare
         end.uniq(&:mount)
       end
 
+      # Leaves out read-only filesystems, like the system image Heroku mounts
+      # at /: built with no free space, so always 100% used and never fuller.
+      # That's the filesystem's own options, last on the line. The mount's
+      # options don't say: a docker run --read-only root is a read-only mount
+      # of the host's disk, which still fills up.
+      def without_read_only(disks)
+        options = (read("proc/self/mountinfo") || "").lines.to_h do |line|
+          fields = line.split
+          [fields[4], fields.last.split(",")]
+        end
+        disks.reject { |disk| options[disk.mount]&.include?("ro") }
+      end
+
       # df hangs as long as a dead network mount does, even through SIGKILL,
       # so after a timeout it's left to finish on its own and never run
       # again. Its output for a few paths fits the pipe, so it never blocks
@@ -263,7 +276,7 @@ module Flare
       def read(path)
         return unless path
 
-        File.read(File.join(@root, path)).strip
+        File.binread(File.join(@root, path)).strip
       rescue SystemCallError, IOError
         nil
       end
