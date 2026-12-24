@@ -394,6 +394,16 @@ class DoctorCommandTest < Minitest::Test
     assert_match(/System metrics for .+: .*disk \/ \d+%/, out)
   end
 
+  def test_says_a_one_off_dyno_sends_no_system_metrics
+    dyno = ENV["DYNO"]
+    ENV["DYNO"] = "run.4859"
+    out, = capture_io { Flare::DoctorCommand.new.run }
+
+    assert_includes out, "not sent from one-off dynos"
+  ensure
+    ENV["DYNO"] = dyno
+  end
+
   def test_sizes_under_a_gigabyte_read_in_megabytes
     doctor = Flare::DoctorCommand.new
 

@@ -23,6 +23,29 @@ class ConfigurationHostnameTest < Minitest::Test
     assert_equal "web.2", Flare::Configuration.new.hostname
   end
 
+  def test_one_off_dynos
+    %w[run.4859 scheduler.1605 release.8058 dyno].each do |name|
+      ENV["DYNO"] = name
+      assert_predicate Flare::Configuration.new, :one_off_dyno?, name
+    end
+
+    %w[web.1 worker.12 scheduler.1 release.2 run.9 scheduler_worker.1234 myrun.1234].each do |name|
+      ENV["DYNO"] = name
+      refute_predicate Flare::Configuration.new, :one_off_dyno?, name
+    end
+  end
+
+  def test_a_heroku_build_is_a_one_off_dyno_by_its_hostname
+    refute_predicate Flare::Configuration.new, :one_off_dyno?
+
+    Flare::ClientHeaders.stub(:hostname, "dyno") do
+      assert_predicate Flare::Configuration.new, :one_off_dyno?
+
+      ENV["DYNO"] = "web.1"
+      refute_predicate Flare::Configuration.new, :one_off_dyno?
+    end
+  end
+
   def test_flare_hostname_over_platform_names_and_blank_ones_skipped
     ENV["DYNO"] = "web.2"
     ENV["FLARE_HOSTNAME"] = ""

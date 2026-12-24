@@ -37,6 +37,7 @@ module Flare
     def show_system_metrics
       config = Configuration.new
       return puts("  #{warn_mark} System metrics are off (FLARE_SYSTEM_METRICS=0)") unless config.system_metrics_enabled
+      return puts("  #{checkmark} System metrics: not sent from one-off dynos like this one") if config.one_off_dyno?
 
       reader = SystemMetrics::Reader.new(disk_paths: config.system_metrics_disks)
       parts = []

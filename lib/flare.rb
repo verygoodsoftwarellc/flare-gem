@@ -525,7 +525,7 @@ module Flare
   end
 
   def system_metrics_reporter
-    return unless configuration.system_metrics_enabled
+    return if !configuration.system_metrics_enabled || configuration.one_off_dyno?
 
     @system_metrics_reporter ||= SystemMetrics::Reporter.new(
       api_key: configuration.key,

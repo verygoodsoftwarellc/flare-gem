@@ -174,6 +174,8 @@ In a container with a CPU or memory limit (Docker, Kubernetes, Heroku), the numb
 
 If [`flare-cli agent`](https://github.com/verygoodsoftwarellc/flare-cli#host-metrics-agent) is installed on the same server with the same key, project and environment, the app leaves host metrics to it while it's delivering them, so the server shows up once, under the agent's name. Anything the agent doesn't send, like a disk in `config.system_metrics_disks` it doesn't watch, is still sent, under that name. If the agent stops, the app picks the host back up within a minute, or within a few if the agent can't reach Flare. `FLARE_SYSTEM_METRICS=0` turns them off in the app entirely.
 
+Heroku's one-off dynos (`heroku run`, Scheduler, release phase and builds) don't send system metrics, since each run would show up as a new host. Their requests, jobs, errors and traces are still sent.
+
 ### Ignored errors
 
 `config.ignore_errors` is the one list of exceptions Flare ignores: they don't count as failures in metrics and don't become errors. A subclass of a listed class is ignored too. A span that ends with one still counts toward throughput and duration, just not the error rate, and traces still record the exception. A request that returns a 5xx always counts as failed.
