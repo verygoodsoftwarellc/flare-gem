@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "minitest/mock"
 require "flare/system_metrics/reader"
 
 class SystemMetricsReaderTest < Minitest::Test
@@ -287,34 +288,42 @@ class SystemMetricsReaderTest < Minitest::Test
     assert_equal [], Flare::SystemMetrics::Reader.new(root: @root, disk_paths: ["/definitely/not/here"]).disks
   end
 
-  def test_disks_leave_out_a_read_only_filesystem
+  def test_disks_leave_out_a_full_read_only_filesystem
     mountinfo "ro,nosuid - ext4 /dev/loop10 ro"
 
-    assert_equal [], root_disks
+    assert_empty root_disks(available: 0)
   end
 
-  def test_disks_keep_a_read_only_mount_of_a_writable_filesystem
+  def test_disks_keep_a_read_only_filesystem_with_space_left
+    mountinfo "ro - ext4 /dev/sda1 ro,errors=remount-ro"
+
+    assert_equal ["/"], root_disks(available: 1).map(&:mount)
+  end
+
+  def test_disks_keep_a_read_only_mount_of_a_full_writable_filesystem
     mountinfo "ro,relatime - overlay overlay rw,lowerdir=/var/lib/docker"
 
-    assert_equal ["/"], root_disks.map(&:mount)
+    assert_equal ["/"], root_disks(available: 0).map(&:mount)
   end
 
   def test_disks_go_by_the_last_filesystem_mounted_there
     mountinfo "ro - ext4 /dev/loop10 ro", "rw - ext4 /dev/sda1 rw"
 
-    assert_equal ["/"], root_disks.map(&:mount)
+    assert_equal ["/"], root_disks(available: 0).map(&:mount)
   end
 
   def test_disks_with_a_mount_whose_name_is_not_valid_text
     mountinfo "ro - ext4 /dev/loop10 ro", at: "/caf\xE9"
 
-    assert_equal ["/"], root_disks.map(&:mount)
+    assert_equal ["/"], root_disks(available: 0).map(&:mount)
   end
 
   private
 
-  def root_disks
-    Flare::SystemMetrics::Reader.new(root: @root, disk_paths: ["/"]).disks
+  def root_disks(available:)
+    reader = Flare::SystemMetrics::Reader.new(root: @root, disk_paths: ["/"])
+    df = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/loop10 697792 676560 #{available} 100% /\n"
+    reader.stub(:run, df) { reader.disks }
   end
 
   def mountinfo(*mounts, at: "/")
