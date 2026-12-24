@@ -168,7 +168,7 @@ end
 
 ### System metrics
 
-With metrics on, Flare sends what the machine your app runs on is using once a minute: CPU, memory, swap and each disk in `config.system_metrics_disks`. One process per host sends them, whichever holds a lock file in the tmp dir, so ten Puma workers and a Sidekiq process on one server report it once. If that process exits, another takes over within a minute.
+With metrics on, Flare sends what the machine your app runs on is using once a minute: CPU, memory, swap and each disk in `config.system_metrics_disks`, except a read-only one with nothing free, like the system image Heroku mounts at `/`. One process per host sends them, whichever holds a lock file in the tmp dir, so ten Puma workers and a Sidekiq process on one server report it once. If that process exits, another takes over within a minute.
 
 In a container with a CPU or memory limit (Docker, Kubernetes, Heroku), the numbers are against that limit, since that's where it gets throttled or killed. CPU also reports how often the container was throttled. Memory leaves out file cache the kernel can drop, the way `docker stats` and Kubernetes count it. A container without limits (Kamal and Docker by default) reports its own CPU and memory against the whole host's, the way `docker stats` does, so apps sharing a box each show their own share; disks are the host's. On a plain server, it's the whole host. Linux only; macOS sends disks alone.
 
