@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
-require "flare/upload_url_pool"
-require "flare/trace_exporter"
+require "rails"
+require "flare"
 
 class TraceExporterTest < Minitest::Test
   SUCCESS = OpenTelemetry::SDK::Trace::Export::SUCCESS
@@ -47,6 +47,19 @@ class TraceExporterTest < Minitest::Test
     assert_equal "Bearer push_abc", post_call[:headers]["Authorization"]
     assert_equal "demo-app",       post_call[:headers]["Flare-Project"]
     assert_equal "production",     post_call[:headers]["Flare-Environment"]
+  end
+
+  def test_sends_the_configured_hostname_with_the_trace
+    Flare.configuration.hostname = "web.1"
+    @pool.replace([upload("u1")])
+    @transport.responses_for(:put)  << http(200)
+    @transport.responses_for(:post) << http(202)
+
+    @exporter.export([span("a", trace: "t1")])
+
+    assert_equal "web.1", JSON.parse(Zlib.gunzip(@transport.calls(:put).first[:body]))["host"]
+  ensure
+    Flare.configuration.hostname = nil
   end
 
   def test_notify_sends_client_headers_but_r2_put_does_not
