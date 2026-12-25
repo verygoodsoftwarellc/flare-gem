@@ -192,6 +192,9 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "café menu for ? not found", Flare::ErrorMessage.from(error, :strict)
     assert_equal "café menu for #{F} not found", Flare::ErrorMessage.from(error, :filtered)
     assert_equal Encoding::UTF_8, Flare::ErrorMessage.from(error, :filtered).encoding
+
+    long = RuntimeError.new(("日本語のエラー " * 1_000).encode(Encoding::ISO_2022_JP))
+    assert Flare::ErrorMessage.from(long, :filtered).start_with?("日本語のエラー 日本語のエラー")
   end
 
   def test_from_keeps_the_name_only_where_ruby_puts_it
