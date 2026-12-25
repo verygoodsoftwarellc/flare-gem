@@ -51,13 +51,30 @@ module Flare
     def frames(exception, root: app_root)
       locations = exception.backtrace_locations
       if locations && !locations.empty?
-        locations.map { |location| frame(location.absolute_path || location.path, location.lineno, location.label, root) }
+        location_frames(locations, root)
       else
         Array(exception.backtrace).filter_map do |line|
           match = BACKTRACE_LINE.match(line.to_s)
           frame(match[1], match[2].to_i, match[3], root) if match
         end
       end
+    end
+
+    # Where an error was reported, for one that was never raised and so has no
+    # backtrace. Without this, every such error of a class is one group. Starts
+    # at the first frame outside Flare and the app's own wrappers.
+    def reported_frames(locations, wrapper_files: [], root: app_root)
+      outside = locations.drop_while { |location| location_path(location).start_with?(FLARE_LIB) }
+      wrappers = Array(wrapper_files).map { |file| file.to_s.delete_prefix(root.to_s) }
+      location_frames(outside, root).drop_while { |frame| wrappers.include?(frame.file) }
+    end
+
+    def location_frames(locations, root)
+      locations.map { |location| frame(location_path(location), location.lineno, location.label, root) }
+    end
+
+    def location_path(location)
+      (location.absolute_path || location.path).to_s
     end
 
     def frame(path, line, label, root)

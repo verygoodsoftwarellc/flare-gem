@@ -218,6 +218,8 @@ module Flare
     def record_occurrence(error, handled:, context:, source:, span:, operation:)
       now = @clock.now
       frames = ErrorFingerprint.frames(error)
+      # A span's error is seen when the span ends, not where it was reported.
+      frames = ErrorFingerprint.reported_frames(caller_locations, wrapper_files: @configuration.error_wrapper_files) if frames.empty? && span.nil?
       class_name = error.class.name || ErrorFingerprint.normalize_class(error.class.to_s)
       fingerprint = ErrorFingerprint.fingerprint(class_name, frames)
       span ||= current_span

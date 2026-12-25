@@ -140,6 +140,9 @@ Flare.configure do |config|
   # Exceptions Flare ignores (see below)
   config.ignore_errors << "MyApp::RetryLaterError"
 
+  # Your own files that call Flare.report for the rest of the app (see below)
+  config.error_wrapper_files << "app/models/error_reporter.rb"
+
   # How error messages are cleaned before they're sent (see below)
   config.error_messages = :filtered
 
@@ -188,6 +191,21 @@ Add your own, remove a default, or replace the list:
 config.ignore_errors << "MyApp::RetryLaterError"
 config.ignore_errors.delete("ActiveRecord::RecordNotFound")  # count missing records again
 config.ignore_errors = []  # count every exception
+```
+
+### Reporting errors
+
+Flare picks up errors from requests, jobs and `Rails.error` on its own. Report one you rescued with `Flare.report`:
+
+```ruby
+rescue Stripe::APIError => error
+  Flare.report(error)
+```
+
+An error you build but never raise, like `Flare.report(PaymentMissing.new("no payment"))`, has no backtrace, so Flare places it where it was reported. If your app reports through a file of its own, list that file so Flare shows the code that called it instead:
+
+```ruby
+config.error_wrapper_files << "app/models/error_reporter.rb"
 ```
 
 ### Error messages

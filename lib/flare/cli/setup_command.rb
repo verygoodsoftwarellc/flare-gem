@@ -58,6 +58,10 @@ module Flare
         # config.ignore_errors << "MyApp::RetryLaterError"
         # config.ignore_errors.delete("ActiveRecord::RecordNotFound")
 
+        # Files of yours that call Flare.report for the rest of the app. An
+        # error that was never raised is placed at the code that called them.
+        # config.error_wrapper_files << "app/models/error_reporter.rb"
+
         # Error messages keep values like status codes and URLs, with secrets
         # and personal data (emails, tokens, card numbers...) taken out.
         # :strict keeps only plain words and code instead.
