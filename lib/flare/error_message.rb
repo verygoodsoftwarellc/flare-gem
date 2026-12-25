@@ -110,15 +110,17 @@ module Flare
 
     # A message in another encoding (a Latin-1 database error, a CSV read as
     # Windows-1252) is converted, so the UTF-8 patterns here can match it.
-    # Only the part bounded reads is converted, except in stateful encodings
-    # (ISO-2022-JP), where Ruby slices bytes and a cut would split a character.
+    # Only the part bounded reads is converted. Ruby slices stateful encodings
+    # (ISO-2022-JP, UTF-16 with a BOM) by byte, so those get four times the
+    # bytes, and a character the cut splits is replaced.
     def utf8(message)
       return UTF8.scrub(message) if message.ascii_only? || !message.valid_encoding? || [Encoding::UTF_8, Encoding::BINARY].include?(message.encoding)
 
-      message = message[0, MAX_BYTES + SLACK_BYTES] unless message.encoding.dummy?
-      message.encode(Encoding::UTF_8, undef: :replace)
+      message = message[0, (MAX_BYTES + SLACK_BYTES) * (message.encoding.dummy? ? 4 : 1)]
+      message.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
     rescue EncodingError
-      String.new(message, encoding: Encoding::UTF_8).scrub
+      # No converter (UTF-7): its bytes aren't readable text, so nothing of it goes.
+      MASK
     end
 
     def filtered(message)
@@ -146,7 +148,7 @@ module Flare
       text = text.gsub(IPV4) { |found| public_ip?(found) ? FILTERED : found }
       text = text.gsub(IPV6) { |found| public_ip?(found) ? FILTERED : found }
       text = text.gsub(WORD_LIKE) { |found| token?(found) ? FILTERED : found }
-      text.gsub(ANY_QUOTED) { |found| found.match?(/\s/) ? FILTERED : found }
+      text.gsub(ANY_QUOTED) { |found| found.match?(/[[:space:]]/) ? FILTERED : found }
     end
 
     # A word with its punctuation: kept when plain, code or already masked.

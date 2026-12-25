@@ -197,6 +197,17 @@ class ErrorMessageTest < Minitest::Test
     assert Flare::ErrorMessage.from(long, :filtered).start_with?("日本語のエラー 日本語のエラー")
   end
 
+  def test_from_never_reads_a_message_it_cannot_convert_as_utf8
+    utf16 = RuntimeError.new("email jane@example.com".encode(Encoding::UTF_16BE).force_encoding(Encoding::UTF_16))
+    refute_includes Flare::ErrorMessage.from(utf16, :filtered), "jane"
+    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("+AGEA-".dup.force_encoding(Encoding::UTF_7)), :filtered)
+  end
+
+  def test_filtered_takes_out_quoted_text_with_a_no_break_space
+    assert_equal "user #{F} missing", filtered("user 'Jane\u00A0Smith' missing")
+    assert_equal "user #{F} missing", Flare::ErrorMessage.from(RuntimeError.new("user 'Jane\xA0Smith' missing".dup.force_encoding(Encoding::Windows_1252)), :filtered)
+  end
+
   def test_from_keeps_the_name_only_where_ruby_puts_it
     error = NoMethodError.new(%(bad "one 'foo' private customer text" in context), :foo)
     assert_equal "bad ? in context", Flare::ErrorMessage.from(error, :strict)
