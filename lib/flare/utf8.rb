@@ -7,8 +7,7 @@ module Flare
   #
   # A valid string in another encoding (a Latin-1 database error, a CSV read
   # as Windows-1252) is converted to UTF-8, as JSON.generate would, so the
-  # UTF-8 patterns that clean error messages can match it. Anything else is
-  # read as UTF-8 bytes.
+  # UTF-8 patterns that clean error messages can match it.
   module UTF8
     def self.scrub(value)
       case value

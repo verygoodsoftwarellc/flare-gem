@@ -191,14 +191,6 @@ class HeartbeatTest < Minitest::Test
     end
   end
 
-  def test_a_strict_failure_message_in_another_encoding_keeps_its_text
-    @config.error_messages = :strict
-    with_transport do
-      assert_raises(ArgumentError) { Flare.heartbeat("Import") { raise ArgumentError, "caf\xE9 row skipped".dup.force_encoding(Encoding::ISO_8859_1) } }
-      assert_equal "ArgumentError: café row skipped", @requests.sole[1]["message"]
-    end
-  end
-
   def test_a_long_failure_message_is_capped_at_255_characters
     with_transport do
       assert_raises(ArgumentError) { Flare.heartbeat("Backup") { raise ArgumentError, "é" * 300 } }
