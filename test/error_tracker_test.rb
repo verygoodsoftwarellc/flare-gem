@@ -427,6 +427,20 @@ class ErrorTrackerTest < Minitest::Test
     end
   end
 
+  def test_errors_never_raised_skip_a_wrapper_that_reports_through_a_library
+    enable
+    Flare::ErrorTracker.current = @tracker
+    @configuration.error_wrapper_files = ["app/models/error_reporter.rb"]
+    library = Object.new
+    library.instance_eval("def instrument = yield", "/usr/lib/ruby/gems/3.4.0/gems/library-1.0/lib/library.rb", 1)
+    wrapper = Object.new
+    wrapper.instance_eval("def report(library, error) = library.instrument { Flare.report(error) }", "#{Dir.pwd}/app/models/error_reporter.rb", 1)
+
+    wrapper.report(library, RuntimeError.new)
+    backtrace = JSON.parse(waiting(flush.keys.first.target)[:json])["backtrace"]
+    assert_equal "test/error_tracker_test.rb", backtrace.find { |frame| frame["app"] }["file"]
+  end
+
   def test_a_raised_error_keeps_its_own_backtrace_in_a_wrapper_file
     enable
     @configuration.error_wrapper_files = ["app/models/error_reporter.rb"]
