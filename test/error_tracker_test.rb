@@ -237,6 +237,15 @@ class ErrorTrackerTest < Minitest::Test
     assert_equal "boom", sample["message"]
   end
 
+  def test_strict_sample_of_a_message_in_another_encoding_is_held
+    enable
+    @configuration.error_messages = :strict
+    assert @tracker.report(raised("caf\xE9 menu missing".dup.force_encoding(Encoding::ISO_8859_1)), handled: false, context: { operation: "X#y" })
+
+    assert_equal 1, @tracker.waiting_count
+    assert_equal "café menu missing", JSON.parse(waiting(@tracker.sample_request.first)[:json])["message"]
+  end
+
   def test_sample_param_types_hide_the_shape_of_filtered_params
     enable
     params = { "user" => { "name" => "Jane", "password" => nil, "api_key" => %w[a b c], "age" => 37 } }

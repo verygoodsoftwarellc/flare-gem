@@ -186,6 +186,26 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "undefined method 'save' for \uFFFD", Flare::ErrorMessage.from(error, :strict)
   end
 
+  def test_from_reads_a_message_in_another_encoding
+    error = RuntimeError.new("caf\xE9 menu for 'Ren\xE9e Dupont' not found".dup.force_encoding(Encoding::ISO_8859_1))
+
+    assert_equal "café menu for ? not found", Flare::ErrorMessage.from(error, :strict)
+    assert_equal "café menu for #{F} not found", Flare::ErrorMessage.from(error, :filtered)
+    assert_equal Encoding::UTF_8, Flare::ErrorMessage.from(error, :filtered).encoding
+    assert_equal "café row 12", Flare::ErrorMessage.from(RuntimeError.new("café row 12".encode(Encoding::UTF_16LE)), :filtered)
+  end
+
+  def test_from_sends_nothing_of_a_message_in_a_stateful_encoding
+    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("jane@example.com のエラー".encode(Encoding::ISO_2022_JP)), :filtered)
+    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("email jane@example.com".encode(Encoding::UTF_16BE).force_encoding(Encoding::UTF_16)), :filtered)
+    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("+AGEA-".dup.force_encoding(Encoding::UTF_7)), :strict)
+  end
+
+  def test_filtered_takes_out_quoted_text_with_a_no_break_space
+    assert_equal "user #{F} missing", filtered("user 'Jane\u00A0Smith' missing")
+    assert_equal "user #{F} missing", Flare::ErrorMessage.from(RuntimeError.new("user 'Jane\xA0Smith' missing".dup.force_encoding(Encoding::Windows_1252)), :filtered)
+  end
+
   def test_from_keeps_the_name_only_where_ruby_puts_it
     error = NoMethodError.new(%(bad "one 'foo' private customer text" in context), :foo)
     assert_equal "bad ? in context", Flare::ErrorMessage.from(error, :strict)

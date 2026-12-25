@@ -97,7 +97,7 @@ module Flare
     # The message of an exception, cleaned the way mode says. Anything but
     # :filtered is treated as :strict.
     def from(exception, mode)
-      message = UTF8.scrub(exception.message.to_s)
+      message = utf8(exception.message.to_s)
       return filtered(message) if mode == :filtered
 
       name = code_name(exception)
@@ -106,6 +106,20 @@ module Flare
       return strict(message) unless quoted
 
       "#{prefix}'#{name}'#{strict(message[(prefix.length + quoted.length)..])}"
+    end
+
+    # A message in another encoding (a Latin-1 database error, a CSV read as
+    # Windows-1252) is converted, so the UTF-8 patterns here can match it.
+    # Only the part bounded reads is converted. Ruby cuts stateful encodings
+    # (ISO-2022-JP, UTF-7) by byte, where a cut can't be judged, and a message
+    # that can't be converted can't be cleaned, so none of those goes.
+    def utf8(message)
+      return MASK if message.encoding.dummy?
+      return UTF8.scrub(message) if message.ascii_only? || !message.valid_encoding? || [Encoding::UTF_8, Encoding::BINARY].include?(message.encoding)
+
+      message[0, MAX_BYTES + SLACK_BYTES].encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+    rescue EncodingError
+      MASK
     end
 
     def filtered(message)
@@ -133,7 +147,7 @@ module Flare
       text = text.gsub(IPV4) { |found| public_ip?(found) ? FILTERED : found }
       text = text.gsub(IPV6) { |found| public_ip?(found) ? FILTERED : found }
       text = text.gsub(WORD_LIKE) { |found| token?(found) ? FILTERED : found }
-      text.gsub(ANY_QUOTED) { |found| found.match?(/\s/) ? FILTERED : found }
+      text.gsub(ANY_QUOTED) { |found| found.match?(/[[:space:]]/) ? FILTERED : found }
     end
 
     # A word with its punctuation: kept when plain, code or already masked.
