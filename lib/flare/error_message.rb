@@ -114,8 +114,8 @@ module Flare
     # (ISO-2022-JP, UTF-7) by byte, where a cut can't be judged, and a message
     # that can't be converted can't be cleaned, so none of those goes.
     def utf8(message)
-      return UTF8.scrub(message) if message.ascii_only? || !message.valid_encoding? || [Encoding::UTF_8, Encoding::BINARY].include?(message.encoding)
       return MASK if message.encoding.dummy?
+      return UTF8.scrub(message) if message.ascii_only? || !message.valid_encoding? || [Encoding::UTF_8, Encoding::BINARY].include?(message.encoding)
 
       message[0, MAX_BYTES + SLACK_BYTES].encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
     rescue EncodingError
