@@ -192,15 +192,13 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "café menu for ? not found", Flare::ErrorMessage.from(error, :strict)
     assert_equal "café menu for #{F} not found", Flare::ErrorMessage.from(error, :filtered)
     assert_equal Encoding::UTF_8, Flare::ErrorMessage.from(error, :filtered).encoding
-
-    long = RuntimeError.new(("日本語のエラー " * 1_000).encode(Encoding::ISO_2022_JP))
-    assert Flare::ErrorMessage.from(long, :filtered).start_with?("日本語のエラー 日本語のエラー")
+    assert_equal "café row 12", Flare::ErrorMessage.from(RuntimeError.new("café row 12".encode(Encoding::UTF_16LE)), :filtered)
   end
 
-  def test_from_never_reads_a_message_it_cannot_convert_as_utf8
-    utf16 = RuntimeError.new("email jane@example.com".encode(Encoding::UTF_16BE).force_encoding(Encoding::UTF_16))
-    refute_includes Flare::ErrorMessage.from(utf16, :filtered), "jane"
-    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("+AGEA-".dup.force_encoding(Encoding::UTF_7)), :filtered)
+  def test_from_sends_nothing_of_a_message_in_a_stateful_encoding
+    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("jane@example.com のエラー".encode(Encoding::ISO_2022_JP)), :filtered)
+    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("email jane@example.com".encode(Encoding::UTF_16BE).force_encoding(Encoding::UTF_16)), :filtered)
+    assert_equal "?", Flare::ErrorMessage.from(RuntimeError.new("+AGEA-".dup.force_encoding(Encoding::UTF_7)), :strict)
   end
 
   def test_filtered_takes_out_quoted_text_with_a_no_break_space

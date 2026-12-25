@@ -110,16 +110,15 @@ module Flare
 
     # A message in another encoding (a Latin-1 database error, a CSV read as
     # Windows-1252) is converted, so the UTF-8 patterns here can match it.
-    # Only the part bounded reads is converted. Ruby slices stateful encodings
-    # (ISO-2022-JP, UTF-16 with a BOM) by byte, so those get four times the
-    # bytes, and a character the cut splits is replaced.
+    # Only the part bounded reads is converted. Ruby cuts stateful encodings
+    # (ISO-2022-JP, UTF-7) by byte, where a cut can't be judged, and a message
+    # that can't be converted can't be cleaned, so none of those goes.
     def utf8(message)
       return UTF8.scrub(message) if message.ascii_only? || !message.valid_encoding? || [Encoding::UTF_8, Encoding::BINARY].include?(message.encoding)
+      return MASK if message.encoding.dummy?
 
-      message = message[0, (MAX_BYTES + SLACK_BYTES) * (message.encoding.dummy? ? 4 : 1)]
-      message.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+      message[0, MAX_BYTES + SLACK_BYTES].encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
     rescue EncodingError
-      # No converter (UTF-7): its bytes aren't readable text, so nothing of it goes.
       MASK
     end
 
