@@ -233,15 +233,16 @@ module Flare
   def error_tracker = ErrorTracker.current
 
   # Report an error you rescued, outside Rails or wherever Rails.error isn't
-  # used. Same idea as Rails.error.report: counted as handled.
+  # used. Same idea as Rails.error.report: counted as handled unless you pass
+  # handled: false.
   #
   #   rescue => e
   #     Flare.report(e, context: { operation: "ImportFeeds#run" })
   #
   # Does nothing until Flare's server turns error tracking on for the
   # environment. Never raises.
-  def report(exception, context: {})
-    ErrorTracker.current&.report(exception, handled: true, context: context)
+  def report(exception, handled: true, context: {})
+    ErrorTracker.current&.report(exception, handled: handled, context: context)
     nil
   end
   def trace_health_reporter = @trace_health_reporter

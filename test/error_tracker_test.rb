@@ -386,6 +386,37 @@ class ErrorTrackerTest < Minitest::Test
     assert_equal "Importer#run", rows.keys.first.operation
   end
 
+  def test_flare_report_can_count_an_error_as_unhandled
+    enable
+    Flare::ErrorTracker.current = @tracker
+    Flare.report(raised, handled: false)
+
+    assert_equal 1, flush.values.first[:error_count]
+  end
+
+  def test_errors_never_raised_are_grouped_by_where_they_were_reported
+    enable
+    Flare::ErrorTracker.current = @tracker
+    error = RuntimeError.new("first")
+    2.times { report_here(RuntimeError.new("first")) }
+    Flare.report(error)
+
+    rows = flush
+    assert_equal [1, 2], rows.values.map { |values| values[:count] }.sort
+    assert_nil error.backtrace, "the app's error is left alone"
+
+    top = top_frame(rows.find { |_, values| values[:count] == 2 }.first.target)
+    assert_equal "test/error_tracker_test.rb", top["file"]
+    assert_match(/report_here\z/, top["method"])
+  end
+
+  def test_a_span_error_never_raised_is_not_placed_in_the_span_processor
+    enable
+    @tracker.entry_span_finished(finished_span(RuntimeError.new("boom")), operation: "SyncJob", error: true)
+
+    assert_nil top_frame(flush.keys.first.target)
+  end
+
   def test_report_never_raises
     enable
     bad = raised
@@ -493,6 +524,14 @@ class ErrorTrackerTest < Minitest::Test
 
   def waiting(fingerprint)
     @tracker.instance_variable_get(:@waiting)[fingerprint]
+  end
+
+  def top_frame(fingerprint)
+    JSON.parse(waiting(fingerprint)[:json])["backtrace"].first
+  end
+
+  def report_here(error)
+    Flare.report(error)
   end
 
   def raised(message = "boom")

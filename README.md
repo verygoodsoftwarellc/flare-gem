@@ -190,6 +190,19 @@ config.ignore_errors.delete("ActiveRecord::RecordNotFound")  # count missing rec
 config.ignore_errors = []  # count every exception
 ```
 
+### Reporting errors
+
+Flare picks up errors from requests, jobs and `Rails.error` on its own. Report one you rescued with `Flare.report`:
+
+```ruby
+rescue Stripe::APIError => error
+  Flare.report(error)
+```
+
+It counts as handled. Pass `handled: false` for a failure your app didn't recover from, like a job that ran out of retries.
+
+An error you build but never raise, like `Flare.report(PaymentMissing.new("no payment"))`, has no backtrace, so Flare places it where it was reported.
+
 ### Error messages
 
 Flare sends one sample of each new error to flare.am, with its message cleaned first. `config.error_messages` picks how:
