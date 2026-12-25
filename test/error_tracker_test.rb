@@ -386,6 +386,14 @@ class ErrorTrackerTest < Minitest::Test
     assert_equal "Importer#run", rows.keys.first.operation
   end
 
+  def test_flare_report_can_count_an_error_as_unhandled
+    enable
+    Flare::ErrorTracker.current = @tracker
+    Flare.report(raised, handled: false)
+
+    assert_equal 1, flush.values.first[:error_count]
+  end
+
   def test_errors_never_raised_are_grouped_by_where_they_were_reported
     enable
     Flare::ErrorTracker.current = @tracker

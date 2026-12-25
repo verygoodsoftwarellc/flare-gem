@@ -202,6 +202,8 @@ rescue Stripe::APIError => error
   Flare.report(error)
 ```
 
+It counts as handled. Pass `handled: false` for a failure your app didn't recover from, like a job that ran out of retries.
+
 An error you build but never raise, like `Flare.report(PaymentMissing.new("no payment"))`, has no backtrace, so Flare places it where it was reported. If your app reports through a file of its own, list that file so Flare shows the code that called it instead:
 
 ```ruby
