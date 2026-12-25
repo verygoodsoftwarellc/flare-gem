@@ -239,9 +239,6 @@ module Flare
   #   rescue => e
   #     Flare.report(e, context: { operation: "ImportFeeds#run" })
   #
-  # An error that was never raised is placed where it was reported. If your app
-  # calls this from a wrapper, list it in config.error_wrapper_files.
-  #
   # Does nothing until Flare's server turns error tracking on for the
   # environment. Never raises.
   def report(exception, handled: true, context: {})

@@ -422,8 +422,6 @@ class ErrorTrackerTest < Minitest::Test
 
     [file, "#{Dir.pwd}/#{file}", Pathname(Dir.pwd).join(file)].each do |entry|
       @configuration.error_wrapper_files = [entry]
-      @tracker.instance_variable_get(:@waiting).clear
-      @tracker.instance_variable_get(:@seen).clear
       wrapper.report(RuntimeError.new)
       assert_equal "test/error_tracker_test.rb", top_frame(flush.keys.first.target)["file"], entry.inspect
     end
