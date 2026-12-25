@@ -57,7 +57,7 @@ class TraceExporterTest < Minitest::Test
 
     @exporter.export([span("a", trace: "t1")])
 
-    assert_equal "web.1", JSON.parse(Zlib.gunzip(@transport.calls(:put).first[:body]))["host"]
+    assert_equal "web.1", JSON.parse(Zlib::GzipReader.new(StringIO.new(@transport.calls(:put).first[:body])).read)["host"]
   ensure
     Flare.configuration.hostname = nil
   end
