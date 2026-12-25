@@ -61,16 +61,9 @@ module Flare
     end
 
     # Where an error was reported, for one that was never raised and so has no
-    # backtrace. Without this, every such error of a class is one group. Leaves
-    # out Flare and the app's own wrappers, which can have library frames
-    # between them.
-    def reported_frames(locations, wrapper_files:, root: app_root)
-      wrappers = Array(wrapper_files).map { |file| File.expand_path(file, root) }
-      callers = locations.reject do |location|
-        path = location_path(location)
-        path.start_with?(FLARE_LIB) || wrappers.include?(path)
-      end
-      location_frames(callers, root)
+    # backtrace. Without this, every such error of a class is one group.
+    def reported_frames(locations, root: app_root)
+      location_frames(locations.drop_while { |location| location_path(location).start_with?(FLARE_LIB) }, root)
     end
 
     def location_frames(locations, root)

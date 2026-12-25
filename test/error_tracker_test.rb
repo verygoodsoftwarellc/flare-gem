@@ -410,45 +410,6 @@ class ErrorTrackerTest < Minitest::Test
     assert_match(/report_here\z/, top["method"])
   end
 
-  def test_errors_never_raised_skip_the_apps_wrapper_files
-    enable
-    Flare::ErrorTracker.current = @tracker
-    file = "app/models/error_reporter.rb"
-    wrapper = Object.new
-    wrapper.instance_eval("def report(error) = deliver(error)\ndef deliver(error) = Flare.report(error)", "#{Dir.pwd}/#{file}", 1)
-
-    wrapper.report(RuntimeError.new)
-    assert_equal file, top_frame(flush.keys.first.target)["file"]
-
-    [file, "#{Dir.pwd}/#{file}", Pathname(Dir.pwd).join(file)].each do |entry|
-      @configuration.error_wrapper_files = [entry]
-      wrapper.report(RuntimeError.new)
-      assert_equal "test/error_tracker_test.rb", top_frame(flush.keys.first.target)["file"], entry.inspect
-    end
-  end
-
-  def test_errors_never_raised_skip_a_wrapper_that_reports_through_a_library
-    enable
-    Flare::ErrorTracker.current = @tracker
-    @configuration.error_wrapper_files = ["app/models/error_reporter.rb"]
-    library = Object.new
-    library.instance_eval("def instrument = yield", "/usr/lib/ruby/gems/3.4.0/gems/library-1.0/lib/library.rb", 1)
-    wrapper = Object.new
-    wrapper.instance_eval("def report(library, error) = library.instrument { Flare.report(error) }", "#{Dir.pwd}/app/models/error_reporter.rb", 1)
-
-    wrapper.report(library, RuntimeError.new)
-    backtrace = JSON.parse(waiting(flush.keys.first.target)[:json])["backtrace"]
-    assert_equal "test/error_tracker_test.rb", backtrace.find { |frame| frame["app"] }["file"]
-  end
-
-  def test_a_raised_error_keeps_its_own_backtrace_in_a_wrapper_file
-    enable
-    @configuration.error_wrapper_files = ["app/models/error_reporter.rb"]
-    @tracker.report(error_at("app/models/error_reporter.rb", "call"), handled: true)
-
-    assert_equal "app/models/error_reporter.rb", top_frame(flush.keys.first.target)["file"]
-  end
-
   def test_a_span_error_never_raised_is_not_placed_in_the_span_processor
     enable
     @tracker.entry_span_finished(finished_span(RuntimeError.new("boom")), operation: "SyncJob", error: true)

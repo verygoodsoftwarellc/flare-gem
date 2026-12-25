@@ -12,11 +12,6 @@ module Flare
     attr_accessor :ignore_request
     attr_accessor :ignore_errors
 
-    # Files that wrap Flare.report, relative to the app's root or absolute. An
-    # error that was never raised is placed where it was reported, and these
-    # are skipped to find its caller.
-    attr_accessor :error_wrapper_files
-
     # How error messages are cleaned before a sample leaves the process.
     # :filtered (default) keeps values like status codes and URLs and takes
     # out secrets and personal data: logins, tokens, emails, phone and card
@@ -117,7 +112,6 @@ module Flare
       @database_path = nil
       @ignore_request = ->(request) { false }
       @ignore_errors = DEFAULT_IGNORE_ERRORS.dup
-      @error_wrapper_files = []
       @error_messages = :filtered
       @subscribe_patterns = DEFAULT_SUBSCRIBE_PATTERNS.dup
       @debug = ENV["FLARE_DEBUG"] == "1"

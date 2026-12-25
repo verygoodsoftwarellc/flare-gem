@@ -140,9 +140,6 @@ Flare.configure do |config|
   # Exceptions Flare ignores (see below)
   config.ignore_errors << "MyApp::RetryLaterError"
 
-  # Your own files that call Flare.report for the rest of the app (see below)
-  config.error_wrapper_files << "app/models/error_reporter.rb"
-
   # How error messages are cleaned before they're sent (see below)
   config.error_messages = :filtered
 
@@ -204,11 +201,7 @@ rescue Stripe::APIError => error
 
 It counts as handled. Pass `handled: false` for a failure your app didn't recover from, like a job that ran out of retries.
 
-An error you build but never raise, like `Flare.report(PaymentMissing.new("no payment"))`, has no backtrace, so Flare places it where it was reported. If your app reports through a file of its own, list that file so Flare shows the code that called it instead:
-
-```ruby
-config.error_wrapper_files << "app/models/error_reporter.rb"
-```
+An error you build but never raise, like `Flare.report(PaymentMissing.new("no payment"))`, has no backtrace, so Flare places it where it was reported.
 
 ### Error messages
 
