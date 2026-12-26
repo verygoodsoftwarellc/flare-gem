@@ -18,12 +18,13 @@ class QueueTimeTest < Minitest::Test
     @env = ENV_NAMES.to_h { |name| [name, ENV.delete(name)] }
     @previous_storage = Flare.metric_storage
     Flare.metric_storage = @storage = Flare::MetricStorage.new
+    forget_process_type
   end
 
   def teardown
     ENV.update(@env)
     Flare.metric_storage = @previous_storage
-    Flare.configuration.process_type = nil
+    forget_process_type
     Flare.configuration.ignore_request = ->(_request) { false }
     Flare::QueueTime::SidekiqMiddleware.instance_variable_set(:@installed, nil)
   end
@@ -82,6 +83,16 @@ class QueueTimeTest < Minitest::Test
     assert_equal 1, drain.size
   end
 
+  def test_the_apps_ignore_request_is_asked_once_a_request
+    asked = 0
+    Flare.configuration.ignore_request = ->(_request) { asked += 1; false }
+    env = { "HTTP_X_REQUEST_START" => "1798000000100", "PATH_INFO" => "/" }
+
+    Flare::QueueTime.record_request(env, now: NOW)
+    refute Flare.ignore_request?(env), "as OpenTelemetry's Rack middleware asks"
+    assert_equal 1, asked
+  end
+
   def test_the_middleware_records_before_the_app_runs_and_never_breaks_it
     seen = nil
     app = Flare::QueueTime::Middleware.new(->(_env) { seen = drain; [200, {}, ["ok"]] })
@@ -130,7 +141,12 @@ class QueueTimeTest < Minitest::Test
   end
 
   def test_jobs_before_rails_7_1_dont_count
-    ActiveJob.stub(:gem_version, Gem::Version.new("7.0.8")) { assert_nil job_wait(enqueued_at: Time.now - 5) }
+    subscriber = ActiveJob.stub(:gem_version, Gem::Version.new("7.0.8")) { Flare::QueueTime::ActiveJobSubscriber.new.start }
+    ActiveJob::Base.execute(LowJob.new.serialize)
+
+    assert_empty drain
+  ensure
+    subscriber&.stop
   end
 
   def test_sidekiq_jobs_count_once_from_sidekiqs_own_time
@@ -170,8 +186,11 @@ class QueueTimeTest < Minitest::Test
     Flare.configuration.process_type = "p" * 200
     Flare::QueueTime.record_job(queue: "q" * 300, ready_at: NOW.to_r - 1, now: NOW)
 
-    key = drain.keys.sole
-    assert_equal [100, 255], [key.service.size, key.target.size]
+    Flare::QueueTime.record_job(queue: "q" * 299 + "r", ready_at: NOW.to_r - 1, now: NOW)
+
+    keys = drain.keys
+    assert_equal [[100, 255]] * 2, keys.map { |key| [key.service.size, key.target.size] }
+    assert_equal 2, keys.uniq(&:target).size, "still two queues"
   end
 
   def test_the_process_type_comes_from_the_platform
@@ -189,12 +208,14 @@ class QueueTimeTest < Minitest::Test
     }.each do |env, expected|
       ENV_NAMES.each { |name| ENV.delete(name) }
       ENV.update(env)
-      expected ? assert_equal(expected, Flare.configuration.process_type, env.inspect) : assert_nil(Flare.configuration.process_type)
+      actual = Flare::Configuration.new.process_type
+      expected ? assert_equal(expected, actual, env.inspect) : assert_nil(actual)
     end
 
     ENV["DYNO"] = "worker.1"
-    Flare.configuration.process_type = "importer"
-    assert_equal "importer", Flare.configuration.process_type
+    config = Flare::Configuration.new
+    config.process_type = "importer"
+    assert_equal "importer", config.process_type
   end
 
   def test_without_a_platform_its_web_or_worker_by_what_is_running
@@ -224,6 +245,10 @@ class QueueTimeTest < Minitest::Test
 
   def drain
     @storage.drain
+  end
+
+  def forget_process_type
+    %i[@process_type @process_type_resolved].each { |name| Flare.configuration.instance_variable_set(name, nil) }
   end
 
   def with_program_name(name)

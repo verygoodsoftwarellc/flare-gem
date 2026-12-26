@@ -10,7 +10,7 @@ module Flare
   # durations are truncated to 0. For very fast operations (e.g., cache hits),
   # the sum_ms may undercount actual time spent.
   #
-  # Web, job and queue counters (latency: true) also count each request in one of
+  # LATENCY_NAMESPACES counters (latency: true) also count each request in one of
   # LATENCY_BUCKETS latency buckets and keep the slowest duration. Their count
   # is the buckets' sum, so a drain that reads the counter while a request is
   # still being counted can't send buckets that disagree with count.

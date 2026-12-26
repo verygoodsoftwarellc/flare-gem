@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "metric_key"
+require_relative "system_metrics/reporter"
 
 module Flare
   # How long work waited before a process picked it up: a request since its
@@ -28,15 +29,11 @@ module Flare
     MAX_SKEW_MS = 1_000
     MAX_MS = { REQUEST => 5 * 60 * 1_000, JOB => 30 * 24 * 60 * 60 * 1_000 }.freeze
 
-    # The ingest refuses a whole flush over one longer name.
-    MAX_PROCESS_TYPE = 100
-    MAX_QUEUE = 255
-
     module_function
 
     def record_request(env, now: Time.now)
       return unless Flare.metric_storage
-      header = HEADERS.lazy.filter_map { |name| env[name] }.first
+      header = env.values_at(*HEADERS).compact.first
       return unless header && !Flare.ignore_request?(env)
       return unless (started_at = parse_header(header))
 
@@ -45,11 +42,11 @@ module Flare
       warn_once(e)
     end
 
-    # ready_at: when the job could first have run, in epoch seconds.
+    # ready_at: when the job could first have run, since the epoch.
     def record_job(queue:, ready_at:, now: Time.now)
       return unless Flare.metric_storage && ready_at
 
-      record(JOB, queue: queue, now: now, wait_ms: (now.to_r - ready_at) * 1_000)
+      record(JOB, queue: queue, now: now, wait_ms: (now.to_r - epoch_seconds(ready_at)) * 1_000)
     rescue StandardError => e
       warn_once(e)
     end
@@ -62,7 +59,7 @@ module Flare
       number = header.to_s[/\d+(?:\.\d+)?/]
       return if number.nil? || number.match?(/\A\d{1,10}\z/)
 
-      epoch_seconds(number.to_r)
+      epoch_seconds(number)
     end
 
     # Seconds, whatever unit since the epoch it's in: each is a thousand
@@ -80,13 +77,18 @@ module Flare
       key = MetricKey.new(
         bucket: Time.utc(now.year, now.month, now.day, now.hour, now.min),
         namespace: NAMESPACE,
-        service: process_type(operation).to_s[0, MAX_PROCESS_TYPE],
-        target: queue.to_s[0, MAX_QUEUE],
+        service: fit(process_type(operation), SystemMetrics::Reporter::MAX_HOSTNAME),
+        target: fit(queue, SystemMetrics::Reporter::MAX_TARGET),
         operation: operation
       )
       Flare.metric_storage.increment(key, duration_ms: wait_ms.round)
     end
     private_class_method :record
+
+    def fit(name, max)
+      SystemMetrics::Reporter.fit(name.to_s, max)
+    end
+    private_class_method :fit
 
     # Without a platform or setting to say, a web server is "web" (for the
     # jobs it runs too) and anything else running jobs a "worker".
@@ -130,6 +132,8 @@ module Flare
       MIN_VERSION = Gem::Version.new("7.1")
 
       def start
+        return self unless defined?(::ActiveJob) && ::ActiveJob.gem_version >= MIN_VERSION
+
         @subscriber = ActiveSupport::Notifications.subscribe(NOTIFICATION) { |*, payload| handle(payload[:job]) }
         self
       end
@@ -141,7 +145,7 @@ module Flare
 
       # A job run in place (perform_now) was never queued.
       def handle(job)
-        return if job.enqueued_at.nil? || ::ActiveJob.gem_version < MIN_VERSION
+        return if job.enqueued_at.nil?
         return if SidekiqMiddleware.installed? && job.class.queue_adapter_name == "sidekiq"
 
         QueueTime.record_job(queue: job.queue_name, ready_at: [job.enqueued_at, job.scheduled_at].compact.map(&:to_r).max)
@@ -168,17 +172,8 @@ module Flare
       end
 
       def call(_job_instance, job, queue)
-        record(job["enqueued_at"], queue)
+        QueueTime.record_job(queue: queue, ready_at: job["enqueued_at"])
         yield
-      end
-
-      private
-
-      # Seconds before Sidekiq 8, milliseconds since.
-      def record(enqueued_at, queue)
-        QueueTime.record_job(queue: queue, ready_at: QueueTime.epoch_seconds(enqueued_at)) if enqueued_at
-      rescue StandardError => e
-        QueueTime.warn_once(e)
       end
     end
   end

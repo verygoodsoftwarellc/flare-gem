@@ -173,7 +173,7 @@ module Flare
     # traces: config.hostname, else the first HOSTNAME_VARIABLES set, else
     # Kamal's container or Fly's machine, else the system's.
     def hostname
-      @hostname || HOSTNAME_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || kamal_hostname || fly_hostname || ClientHeaders.hostname
+      @hostname || first_env(HOSTNAME_VARIABLES) || kamal_hostname || fly_hostname || ClientHeaders.hostname
     end
 
     # One-off dynos send no system metrics: each run has a new name, so every
@@ -185,9 +185,13 @@ module Flare
 
     # The kind of process this is, for how long its work waited: its Procfile
     # entry, Fly process group, Kamal role, or Render or Railway service. nil
-    # when nothing says.
+    # when nothing says. Read once: every request and job asks.
     def process_type
-      @process_type || PROCESS_TYPE_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || dyno_type || kamal_role
+      return @process_type if @process_type || @process_type_resolved
+
+      @process_type = first_env(PROCESS_TYPE_VARIABLES) || dyno_type || kamal_role
+      @process_type_resolved = true
+      @process_type
     end
 
     def database_path
@@ -204,21 +208,6 @@ module Flare
       return if name.empty? || host.empty?
 
       "#{version.empty? ? name : name.delete_suffix("-#{version}")}@#{host}"
-    end
-
-    def dyno_type
-      dyno = ENV["DYNO"].to_s
-      dyno.sub(DYNO_NUMBER, "") unless dyno.empty?
-    end
-
-    # Kamal's container is <service>-<role>[-<destination>]-<version>. A role
-    # with a hyphen comes out as its last part, since nothing says where the
-    # service's name ends.
-    def kamal_role
-      name, version, destination = ENV.values_at("KAMAL_CONTAINER_NAME", "KAMAL_VERSION", "KAMAL_DESTINATION").map(&:to_s)
-      return if name.empty? || version.empty?
-
-      name.delete_suffix("-#{version}").delete_suffix("-#{destination}")[/[^-]+\z/]
     end
 
     # Fly's hostname is the machine id, which survives deploys; the process
@@ -267,6 +256,25 @@ module Flare
     end
 
     private
+
+    def first_env(names)
+      names.map { |name| ENV[name].to_s }.find { |value| !value.empty? }
+    end
+
+    def dyno_type
+      dyno = ENV["DYNO"].to_s
+      dyno.sub(DYNO_NUMBER, "") unless dyno.empty?
+    end
+
+    # Kamal's container is <service>-<role>[-<destination>]-<version>. A role
+    # with a hyphen comes out as its last part, since nothing says where the
+    # service's name ends.
+    def kamal_role
+      name, version, destination = ENV.values_at("KAMAL_CONTAINER_NAME", "KAMAL_VERSION", "KAMAL_DESTINATION").map(&:to_s)
+      return if name.empty? || version.empty?
+
+      name.delete_suffix("-#{version}").delete_suffix("-#{destination}")[/[^-]+\z/]
+    end
 
     def rails_development?
       defined?(Rails) && Rails.env.development?

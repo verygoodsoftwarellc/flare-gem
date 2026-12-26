@@ -281,13 +281,13 @@ module Flare
   end
 
   # Flare's own dashboard and assets, not app routes like /flares, and
-  # whatever the app ignores.
+  # whatever the app ignores. Asked twice a request, so the app's answer is kept.
   def ignore_request?(env)
-    request = Rack::Request.new(env)
-    path = request.path
-    return true if path == "/flare" || path.start_with?("/flare/", "/flare-assets/")
-
-    configuration.ignore_request.call(request)
+    env.fetch("flare.ignore_request") do
+      request = Rack::Request.new(env)
+      path = request.path
+      env["flare.ignore_request"] = path == "/flare" || path.start_with?("/flare/", "/flare-assets/") || configuration.ignore_request.call(request)
+    end
   end
 
   # Configure OpenTelemetry SDK and instrumentations. Must run before the
