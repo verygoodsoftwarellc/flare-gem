@@ -54,6 +54,22 @@ class QueueTimeTest < Minitest::Test
     assert_equal 250, drain.values.sole[:sum_ms]
   end
 
+  def test_with_both_headers_the_later_start_counts
+    request("1797999990000", "HTTP_X_QUEUE_START" => "t=1798000000.000")
+
+    assert_equal 250, drain.values.sole[:sum_ms], "the proxy nearest the app, not one the client made up"
+  end
+
+  def test_a_forked_child_starts_flushing_with_its_first_wait
+    restarts = 0
+    Flare.stub(:after_fork, -> { restarts += 1 }) do
+      Flare::QueueTime.instance_variable_set(:@pid, $$ - 1)
+      2.times { request("1798000000100") }
+    end
+
+    assert_equal 1, restarts
+  end
+
   def test_a_wait_that_cant_be_right_is_left_out
     [nil, "", "garbage", "t=", "0", "t=1798000000", "1798000005250", "1797999000000", "t=99999999999999999999999"].each do |header|
       request(header)

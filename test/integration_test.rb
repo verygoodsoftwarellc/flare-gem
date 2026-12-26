@@ -297,6 +297,12 @@ class IntegrationTest < Minitest::Test
     end
   end
 
+  def test_sidekiq_middleware_installs_before_the_apps_initializers
+    names = Flare::Engine.instance.initializers.select { |initializer| initializer.name == "flare.sidekiq" }
+
+    assert_equal [:load_config_initializers], names.map(&:before)
+  end
+
   def test_how_long_a_request_waited_is_recorded_first_thing_in_the_stack
     assert_equal Flare::QueueTime::Middleware, Rails.application.middleware.first.klass
 

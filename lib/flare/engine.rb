@@ -9,6 +9,10 @@ module Flare
       ENV["FLARE_KEY"] ||= app.credentials.dig(:flare, :key)
     end
 
+    initializer "flare.sidekiq", before: :load_config_initializers do
+      Flare::QueueTime::SidekiqMiddleware.install
+    end
+
     # Serve static assets from the engine's public directory
     initializer "flare.static_assets" do |app|
       app.middleware.use(

@@ -17,7 +17,8 @@ module Flare
     REQUEST = "request"
     JOB = "job"
 
-    # Set by the proxy.
+    # Set by the proxy. With both, the later is the proxy nearer the app: some
+    # pass on a header the client sent.
     HEADERS = %w[HTTP_X_REQUEST_START HTTP_X_QUEUE_START].freeze
     # How long Puma waited for the request's body, in ms: the client's upload,
     # not a busy app.
@@ -33,9 +34,8 @@ module Flare
 
     def record_request(env, now: Time.now)
       return unless Flare.metric_storage
-      header = env.values_at(*HEADERS).compact.first
-      return unless header && !Flare.ignore_request?(env)
-      return unless (started_at = parse_header(header))
+      started_at = env.values_at(*HEADERS).filter_map { |header| parse_header(header) if header }.max
+      return if started_at.nil? || Flare.ignore_request?(env)
 
       record(REQUEST, now: now, wait_ms: (now.to_r - started_at) * 1_000 - env[BODY_WAIT].to_i)
     rescue StandardError => e
@@ -73,6 +73,7 @@ module Flare
     def record(operation, wait_ms:, now:, queue: "")
       return if wait_ms < -MAX_SKEW_MS || wait_ms > MAX_MS.fetch(operation)
 
+      detect_forking
       now = now.getutc
       key = MetricKey.new(
         bucket: Time.utc(now.year, now.month, now.day, now.hour, now.min),
@@ -84,6 +85,16 @@ module Flare
       Flare.metric_storage.increment(key, duration_ms: wait_ms.round)
     end
     private_class_method :record
+
+    # The span processor restarts the flusher in a forked child too, but only
+    # when a span ends, and a child's first requests can all be stuck.
+    def detect_forking
+      return if @pid == $$
+
+      @pid = $$
+      Flare.after_fork
+    end
+    private_class_method :detect_forking
 
     def fit(name, max)
       SystemMetrics::Reporter.fit(name.to_s, max)
@@ -155,8 +166,9 @@ module Flare
     end
 
     # Every Sidekiq job, Active Job ones included. Sidekiq sets enqueued_at
-    # when it moves a scheduled job or retry onto its queue, so it's already
-    # when the job was due.
+    # when it moves a scheduled job or retry onto its queue, and forgets when
+    # the job was due, so those count from there. Installed before the app's
+    # initializers, since a capsule copies the middleware when it's configured.
     class SidekiqMiddleware
       def self.install
         return unless defined?(::Sidekiq) && ::Sidekiq.respond_to?(:configure_server)

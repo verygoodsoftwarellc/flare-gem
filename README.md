@@ -187,7 +187,7 @@ Before your app runs a request or a job, it waits for a free process. Flare reco
   ```
 
   Fly's starts at its edge, so it includes the trip to your app. Time spent uploading a request's body (as Puma measures it) isn't counted, and neither is a start that's in the future or over 5 minutes ago.
-- **Jobs** are measured from when they were queued or, if they were scheduled for later, due. That works with Active Job on Rails 7.1 or newer, on any backend, and with Sidekiq.
+- **Jobs** are measured from when they were queued or, if they were scheduled for later, due. That works with Active Job on Rails 7.1 or newer, on any backend, and with Sidekiq, which counts scheduled jobs and retries from when it moves them to their queue.
 
 Each process records waits under its own type: the Procfile entry on Heroku (`worker`), the process group on Fly, the role in Kamal, or the service name on Render and Railway. Anywhere else a web server is `web` and anything else running jobs is `worker`. To name it yourself, set `FLARE_PROCESS_TYPE`, or:
 
