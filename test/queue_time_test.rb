@@ -48,18 +48,6 @@ class QueueTimeTest < Minitest::Test
     end
   end
 
-  def test_an_older_header_name_counts_too
-    Flare::QueueTime.record_request({ "HTTP_X_QUEUE_START" => "t=1798000000.000", "PATH_INFO" => "/" }, now: NOW)
-
-    assert_equal 250, drain.values.sole[:sum_ms]
-  end
-
-  def test_with_both_headers_the_later_start_counts
-    request("1797999990000", "HTTP_X_QUEUE_START" => "t=1798000000.000")
-
-    assert_equal 250, drain.values.sole[:sum_ms], "the proxy nearest the app, not one the client made up"
-  end
-
   def test_a_forked_child_starts_flushing_with_its_first_wait
     restarts = 0
     Flare.stub(:after_fork, -> { restarts += 1 }) do
@@ -190,7 +178,7 @@ class QueueTimeTest < Minitest::Test
     sidekiq = Module.new
     sidekiq.define_singleton_method(:configure_server) { |&block| block.call(config) }
     Object.const_set(:Sidekiq, sidekiq)
-    Flare::QueueTime::SidekiqMiddleware.install
+    2.times { Flare::QueueTime::SidekiqMiddleware.install }
 
     chain.verify
     assert_predicate Flare::QueueTime::SidekiqMiddleware, :installed?

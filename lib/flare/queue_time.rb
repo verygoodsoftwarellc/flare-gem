@@ -17,9 +17,8 @@ module Flare
     REQUEST = "request"
     JOB = "job"
 
-    # Set by the proxy. With both, the later is the proxy nearer the app: some
-    # pass on a header the client sent.
-    HEADERS = %w[HTTP_X_REQUEST_START HTTP_X_QUEUE_START].freeze
+    # Set by the proxy.
+    HEADER = "HTTP_X_REQUEST_START"
     # How long Puma waited for the request's body, in ms: the client's upload,
     # not a busy app.
     BODY_WAIT = "puma.request_body_wait"
@@ -33,9 +32,8 @@ module Flare
     module_function
 
     def record_request(env, now: Time.now)
-      return unless Flare.metric_storage
-      started_at = env.values_at(*HEADERS).filter_map { |header| parse_header(header) if header }.max
-      return if started_at.nil? || Flare.ignore_request?(env)
+      return unless Flare.metric_storage && env[HEADER]
+      return unless (started_at = parse_header(env[HEADER])) && !Flare.ignore_request?(env)
 
       record(REQUEST, now: now, wait_ms: (now.to_r - started_at) * 1_000 - env[BODY_WAIT].to_i)
     rescue StandardError => e
@@ -171,7 +169,7 @@ module Flare
     # initializers, since a capsule copies the middleware when it's configured.
     class SidekiqMiddleware
       def self.install
-        return unless defined?(::Sidekiq) && ::Sidekiq.respond_to?(:configure_server)
+        return if installed? || !defined?(::Sidekiq) || !::Sidekiq.respond_to?(:configure_server)
 
         ::Sidekiq.configure_server do |config|
           config.server_middleware { |chain| chain.prepend(self) }

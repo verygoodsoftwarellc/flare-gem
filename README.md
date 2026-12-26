@@ -180,7 +180,7 @@ Heroku's one-off dynos (`heroku run`, Scheduler, release phase and builds) don't
 
 Before your app runs a request or a job, it waits for a free process. Flare records how long, by process type, so you can tell "the code is slow" from "there aren't enough processes". It's on whenever metrics are, and shows on your environment's Web and Jobs pages.
 
-- **Requests** need a proxy that says when each one arrived, in an `X-Request-Start` (or `X-Queue-Start`) header. Heroku, Fly, Render, kamal-proxy and Thruster send it. For nginx, add this next to your `proxy_pass`:
+- **Requests** need a proxy that says when each one arrived, in an `X-Request-Start` header. Heroku, Fly, Render, kamal-proxy and Thruster send it. For nginx, add this next to your `proxy_pass`:
 
   ```nginx
   proxy_set_header X-Request-Start "t=${msec}";
