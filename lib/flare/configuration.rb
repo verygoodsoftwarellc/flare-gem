@@ -39,7 +39,6 @@ module Flare
     attr_accessor :system_metrics_enabled
     attr_writer :system_metrics_disks
     attr_writer :hostname
-    attr_writer :process_type
 
     # Platform variables that name an instance better than its hostname:
     # Heroku's is a random id per dyno boot where DYNO ("web.1") is what
@@ -181,6 +180,11 @@ module Flare
     def one_off_dyno?
       dyno = ENV["DYNO"].to_s
       ONE_OFF_DYNO.match?(dyno.empty? ? ClientHeaders.hostname : dyno)
+    end
+
+    # Blank is unset: the ingest refuses a whole flush over a blank one.
+    def process_type=(value)
+      @process_type = value.to_s.empty? ? nil : value.to_s
     end
 
     # The kind of process this is, for how long its work waited: its Procfile

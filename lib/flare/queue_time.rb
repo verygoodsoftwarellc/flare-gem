@@ -27,6 +27,8 @@ module Flare
     # under zero. Further off than this, or longer than work can wait, it's a
     # wrong clock or a made up header, and there's no telling the real wait.
     MAX_SKEW_MS = 1_000
+    # Longer than any real start: nanoseconds take 19 digits.
+    MAX_HEADER_NUMBER = 30
     MAX_MS = { REQUEST => 5 * 60 * 1_000, JOB => 30 * 24 * 60 * 60 * 1_000 }.freeze
 
     module_function
@@ -55,7 +57,7 @@ module Flare
     # worse than not knowing.
     def parse_header(header)
       number = header.to_s[/\d+(?:\.\d+)?/]
-      return if number.nil? || number.match?(/\A\d{1,10}\z/)
+      return if number.nil? || number.length > MAX_HEADER_NUMBER || number.match?(/\A\d{1,10}\z/)
 
       epoch_seconds(number)
     end

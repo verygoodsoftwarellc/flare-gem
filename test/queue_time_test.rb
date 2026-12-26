@@ -65,6 +65,13 @@ class QueueTimeTest < Minitest::Test
     end
   end
 
+  def test_a_number_too_long_to_be_a_start_is_never_converted
+    Flare::QueueTime.stub(:epoch_seconds, ->(number) { flunk "converted #{number}" }) do
+      assert_nil Flare::QueueTime.parse_header("9" * 31)
+      assert_nil Flare::QueueTime.parse_header("t=1798000000.#{"1" * 20}")
+    end
+  end
+
   def test_a_clock_a_little_ahead_is_no_wait
     request("1798000000900")
 
@@ -220,6 +227,8 @@ class QueueTimeTest < Minitest::Test
     config = Flare::Configuration.new
     config.process_type = "importer"
     assert_equal "importer", config.process_type
+    config.process_type = ""
+    assert_equal "worker", config.process_type, "the ingest refuses a whole flush over a blank one"
   end
 
   def test_without_a_platform_its_web_or_worker_by_what_is_running
