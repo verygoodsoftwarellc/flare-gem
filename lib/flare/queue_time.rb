@@ -167,9 +167,10 @@ module Flare
     # when it moves a scheduled job or retry onto its queue, and forgets when
     # the job was due, so those count from there. Installed before the app's
     # initializers, since a capsule copies the middleware when it's configured.
+    # The sidekiq command, or Bundler.require, has loaded Sidekiq by then.
     class SidekiqMiddleware
       def self.install
-        return if installed? || !defined?(::Sidekiq) || !::Sidekiq.respond_to?(:configure_server)
+        return unless defined?(::Sidekiq) && ::Sidekiq.respond_to?(:configure_server)
 
         ::Sidekiq.configure_server do |config|
           config.server_middleware { |chain| chain.prepend(self) }

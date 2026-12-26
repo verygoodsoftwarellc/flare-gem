@@ -530,12 +530,10 @@ module Flare
   end
 
   # Record how long Active Job's jobs waited. Requests' and Sidekiq's come from
-  # middleware, installed before user configuration has run, unless an
-  # initializer is what loaded Sidekiq.
+  # middleware, installed before user configuration has run.
   def start_queue_time
     return if @queue_time_subscriber || !configuration.metrics_enabled
 
-    QueueTime::SidekiqMiddleware.install
     @queue_time_subscriber = QueueTime::ActiveJobSubscriber.new.start
   end
 

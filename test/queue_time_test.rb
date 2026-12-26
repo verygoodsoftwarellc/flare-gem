@@ -178,7 +178,7 @@ class QueueTimeTest < Minitest::Test
     sidekiq = Module.new
     sidekiq.define_singleton_method(:configure_server) { |&block| block.call(config) }
     Object.const_set(:Sidekiq, sidekiq)
-    2.times { Flare::QueueTime::SidekiqMiddleware.install }
+    Flare::QueueTime::SidekiqMiddleware.install
 
     chain.verify
     assert_predicate Flare::QueueTime::SidekiqMiddleware, :installed?
