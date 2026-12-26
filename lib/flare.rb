@@ -14,6 +14,7 @@ require_relative "flare/metric_storage"
 require_relative "flare/metric_span_processor"
 require_relative "flare/redis_statement_processor"
 require_relative "flare/metric_flusher"
+require_relative "flare/queue_time"
 require_relative "flare/backoff_policy"
 require_relative "flare/metric_submitter"
 require_relative "flare/recording_batch_span_processor"
@@ -279,6 +280,16 @@ module Flare
     ErrorTracker.current&.after_fork
   end
 
+  # Flare's own dashboard and assets, not app routes like /flares, and
+  # whatever the app ignores.
+  def ignore_request?(env)
+    request = Rack::Request.new(env)
+    path = request.path
+    return true if path == "/flare" || path.start_with?("/flare/", "/flare-assets/")
+
+    configuration.ignore_request.call(request)
+  end
+
   # Configure OpenTelemetry SDK and instrumentations. Must run before the
   # middleware stack is built so Rack/ActionPack can insert their middleware.
   # Note: metrics flusher is started separately via start_metrics_flusher
@@ -327,14 +338,7 @@ module Flare
       # Gemfile and they'll be picked up automatically.
       c.use_all(
         "OpenTelemetry::Instrumentation::Rack" => {
-          untraced_requests: ->(env) {
-            request = Rack::Request.new(env)
-            # Skip Flare's own dashboard and assets, not app routes like /flares.
-            path = request.path
-            return true if path == "/flare" || path.start_with?("/flare/", "/flare-assets/")
-
-            configuration.ignore_request.call(request)
-          }
+          untraced_requests: method(:ignore_request?)
         },
         # The key is what groups Redis calls. RedisStatementProcessor reduces the
         # statement to the command and the key's first segment.
@@ -523,6 +527,15 @@ module Flare
     else
       log "Metrics submission not configured (missing url or key)"
     end
+  end
+
+  # Record how long jobs waited. Requests' waits come from
+  # QueueTime::Middleware, in the stack before user configuration has run.
+  def start_queue_time
+    return if @queue_time_subscriber || !configuration.metrics_enabled
+
+    QueueTime::SidekiqMiddleware.install
+    @queue_time_subscriber = QueueTime::ActiveJobSubscriber.new.start
   end
 
   def system_metrics_reporter

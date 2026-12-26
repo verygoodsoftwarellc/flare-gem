@@ -10,7 +10,7 @@ module Flare
   # durations are truncated to 0. For very fast operations (e.g., cache hits),
   # the sum_ms may undercount actual time spent.
   #
-  # Web and job counters (latency: true) also count each request in one of
+  # Web, job and queue counters (latency: true) also count each request in one of
   # LATENCY_BUCKETS latency buckets and keep the slowest duration. Their count
   # is the buckets' sum, so a drain that reads the counter while a request is
   # still being counted can't send buckets that disagree with count.
@@ -19,7 +19,7 @@ module Flare
     # EDGES[i-1] < d <= EDGES[i], and the last bucket holds d > 300000.
     LATENCY_EDGES_MS = [1, 2.5, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, 300000].freeze
     LATENCY_BUCKETS = LATENCY_EDGES_MS.size + 1
-    LATENCY_NAMESPACES = %w[web job].freeze
+    LATENCY_NAMESPACES = %w[web job queue].freeze
 
     def self.latency_bucket(duration_ms)
       LATENCY_EDGES_MS.bsearch_index { |edge| duration_ms <= edge } || LATENCY_EDGES_MS.size

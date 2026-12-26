@@ -39,11 +39,19 @@ module Flare
     attr_accessor :system_metrics_enabled
     attr_writer :system_metrics_disks
     attr_writer :hostname
+    attr_writer :process_type
 
     # Platform variables that name an instance better than its hostname:
     # Heroku's is a random id per dyno boot where DYNO ("web.1") is what
     # people know, and Render's is a pod name that changes each deploy.
     HOSTNAME_VARIABLES = %w[FLARE_HOSTNAME DYNO RENDER_INSTANCE_ID].freeze
+
+    # Platform variables that name the kind of process an instance runs.
+    PROCESS_TYPE_VARIABLES = %w[FLARE_PROCESS_TYPE FLY_PROCESS_GROUP RENDER_SERVICE_NAME RAILWAY_SERVICE_NAME].freeze
+
+    # Heroku's dyno name is its Procfile entry and which one it is: web.1, or
+    # web-6f7df4f44d-nq5pr on Fir.
+    DYNO_NUMBER = /(?:\.\d+|-[0-9a-z]{6,}-[0-9a-z]{5})\z/
 
     # Heroku's short-lived dynos: `heroku run`, Scheduler and release phase,
     # numbered at random from four digits where a Procfile's count up from 1
@@ -175,6 +183,13 @@ module Flare
       ONE_OFF_DYNO.match?(dyno.empty? ? ClientHeaders.hostname : dyno)
     end
 
+    # The kind of process this is, for how long its work waited: its Procfile
+    # entry, Fly process group, Kamal role, or Render or Railway service. nil
+    # when nothing says.
+    def process_type
+      @process_type || PROCESS_TYPE_VARIABLES.map { |name| ENV[name].to_s }.find { |value| !value.empty? } || dyno_type || kamal_role
+    end
+
     def database_path
       @database_path || default_database_path
     end
@@ -189,6 +204,21 @@ module Flare
       return if name.empty? || host.empty?
 
       "#{version.empty? ? name : name.delete_suffix("-#{version}")}@#{host}"
+    end
+
+    def dyno_type
+      dyno = ENV["DYNO"].to_s
+      dyno.sub(DYNO_NUMBER, "") unless dyno.empty?
+    end
+
+    # Kamal's container is <service>-<role>[-<destination>]-<version>. A role
+    # with a hyphen comes out as its last part, since nothing says where the
+    # service's name ends.
+    def kamal_role
+      name, version, destination = ENV.values_at("KAMAL_CONTAINER_NAME", "KAMAL_VERSION", "KAMAL_DESTINATION").map(&:to_s)
+      return if name.empty? || version.empty?
+
+      name.delete_suffix("-#{version}").delete_suffix("-#{destination}")[/[^-]+\z/]
     end
 
     # Fly's hostname is the machine id, which survives deploys; the process

@@ -1,0 +1,185 @@
+# frozen_string_literal: true
+
+require_relative "metric_key"
+
+module Flare
+  # How long work waited before a process picked it up: a request since its
+  # proxy got it, a job since it was queued or, if later, due. Recorded as it
+  # starts, not when it's done, so waits show up while every thread is busy.
+  #
+  # Rows go out with the other metrics in namespace "queue": service is this
+  # process's type (Configuration#process_type), target the job's queue and
+  # operation "request" or "job". Flare's ingest decides how long is too long
+  # from the latency buckets.
+  module QueueTime
+    NAMESPACE = "queue"
+    REQUEST = "request"
+    JOB = "job"
+
+    # Set by the proxy.
+    HEADERS = %w[HTTP_X_REQUEST_START HTTP_X_QUEUE_START].freeze
+    # How long Puma waited for the request's body, in ms: the client's upload,
+    # not a busy app.
+    BODY_WAIT = "puma.request_body_wait"
+
+    # Clocks on two machines disagree a little, so a wait can come out just
+    # under zero. Further off than this, or longer than work can wait, it's a
+    # wrong clock or a made up header, and there's no telling the real wait.
+    MAX_SKEW_MS = 1_000
+    MAX_MS = { REQUEST => 5 * 60 * 1_000, JOB => 30 * 24 * 60 * 60 * 1_000 }.freeze
+
+    # The ingest refuses a whole flush over one longer name.
+    MAX_PROCESS_TYPE = 100
+    MAX_QUEUE = 255
+
+    module_function
+
+    def record_request(env, now: Time.now)
+      return unless Flare.metric_storage
+      header = HEADERS.lazy.filter_map { |name| env[name] }.first
+      return unless header && !Flare.ignore_request?(env)
+      return unless (started_at = parse_header(header))
+
+      record(REQUEST, now: now, wait_ms: (now.to_r - started_at) * 1_000 - env[BODY_WAIT].to_i)
+    rescue StandardError => e
+      warn_once(e)
+    end
+
+    # ready_at: when the job could first have run, in epoch seconds.
+    def record_job(queue:, ready_at:, now: Time.now)
+      return unless Flare.metric_storage && ready_at
+
+      record(JOB, queue: queue, now: now, wait_ms: (now.to_r - ready_at) * 1_000)
+    rescue StandardError => e
+      warn_once(e)
+    end
+
+    # Epoch seconds from the first number in "t=1512379167.574" (nginx),
+    # "1570634024294" (Heroku, ms), "t=1570633834463123" (Fly, µs) or a
+    # nanosecond one (Render). nil for whole seconds: up to a second off is
+    # worse than not knowing.
+    def parse_header(header)
+      number = header.to_s[/\d+(?:\.\d+)?/]
+      return if number.nil? || number.match?(/\A\d{1,10}\z/)
+
+      epoch_seconds(number.to_r)
+    end
+
+    # Seconds, whatever unit since the epoch it's in: each is a thousand
+    # times the last, and seconds stay under 11 digits until the year 5138.
+    def epoch_seconds(number)
+      number = number.to_r
+      number /= 1_000 while number >= 100_000_000_000
+      number
+    end
+
+    def record(operation, wait_ms:, now:, queue: "")
+      return if wait_ms < -MAX_SKEW_MS || wait_ms > MAX_MS.fetch(operation)
+
+      now = now.getutc
+      key = MetricKey.new(
+        bucket: Time.utc(now.year, now.month, now.day, now.hour, now.min),
+        namespace: NAMESPACE,
+        service: process_type(operation).to_s[0, MAX_PROCESS_TYPE],
+        target: queue.to_s[0, MAX_QUEUE],
+        operation: operation
+      )
+      Flare.metric_storage.increment(key, duration_ms: wait_ms.round)
+    end
+    private_class_method :record
+
+    # Without a platform or setting to say, a web server is "web" (for the
+    # jobs it runs too) and anything else running jobs a "worker".
+    def process_type(operation)
+      Flare.configuration.process_type || (operation == REQUEST || web_server? ? "web" : "worker")
+    end
+    private_class_method :process_type
+
+    def web_server?
+      !defined?(::Rails::Server).nil? || $PROGRAM_NAME.match?(/\b(?:puma|unicorn|passenger|falcon|pitchfork|thin|rackup)\b/i)
+    end
+    private_class_method :web_server?
+
+    # This all runs on the way into the app's request or job, so a bug here
+    # mustn't raise into it, nor flood the logs. Keyed by pid so forks still warn.
+    def warn_once(error)
+      return if @warned_pid == $$
+
+      @warned_pid = $$
+      warn "[Flare::QueueTime] #{error.class}: #{error.message}"
+    end
+
+    # First in the stack, so time in other middleware isn't time waiting.
+    class Middleware
+      def initialize(app)
+        @app = app
+      end
+
+      def call(env)
+        QueueTime.record_request(env)
+        @app.call(env)
+      end
+    end
+
+    # Active Job on any backend but Sidekiq, which SidekiqMiddleware covers.
+    class ActiveJobSubscriber
+      NOTIFICATION = "perform_start.active_job"
+
+      # Before Rails 7.1 a job doesn't know when it was due, so one meant to
+      # wait would look late.
+      MIN_VERSION = Gem::Version.new("7.1")
+
+      def start
+        @subscriber = ActiveSupport::Notifications.subscribe(NOTIFICATION) { |*, payload| handle(payload[:job]) }
+        self
+      end
+
+      def stop
+        ActiveSupport::Notifications.unsubscribe(@subscriber) if @subscriber
+        @subscriber = nil
+      end
+
+      # A job run in place (perform_now) was never queued.
+      def handle(job)
+        return if job.enqueued_at.nil? || ::ActiveJob.gem_version < MIN_VERSION
+        return if SidekiqMiddleware.installed? && job.class.queue_adapter_name == "sidekiq"
+
+        QueueTime.record_job(queue: job.queue_name, ready_at: [job.enqueued_at, job.scheduled_at].compact.map(&:to_r).max)
+      rescue StandardError => e
+        QueueTime.warn_once(e)
+      end
+    end
+
+    # Every Sidekiq job, Active Job ones included. Sidekiq sets enqueued_at
+    # when it moves a scheduled job or retry onto its queue, so it's already
+    # when the job was due.
+    class SidekiqMiddleware
+      def self.install
+        return unless defined?(::Sidekiq) && ::Sidekiq.respond_to?(:configure_server)
+
+        ::Sidekiq.configure_server do |config|
+          config.server_middleware { |chain| chain.prepend(self) }
+          @installed = true
+        end
+      end
+
+      def self.installed?
+        @installed == true
+      end
+
+      def call(_job_instance, job, queue)
+        record(job["enqueued_at"], queue)
+        yield
+      end
+
+      private
+
+      # Seconds before Sidekiq 8, milliseconds since.
+      def record(enqueued_at, queue)
+        QueueTime.record_job(queue: queue, ready_at: QueueTime.epoch_seconds(enqueued_at)) if enqueued_at
+      rescue StandardError => e
+        QueueTime.warn_once(e)
+      end
+    end
+  end
+end

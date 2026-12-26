@@ -1,0 +1,236 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "rack"
+require "active_job"
+require "flare"
+
+class QueueTimeTest < Minitest::Test
+  NOW = Time.at(1_798_000_000, 250_000, :usec)
+  ENV_NAMES = %w[FLARE_PROCESS_TYPE FLY_PROCESS_GROUP RENDER_SERVICE_NAME RAILWAY_SERVICE_NAME DYNO KAMAL_CONTAINER_NAME KAMAL_VERSION KAMAL_DESTINATION].freeze
+
+  class LowJob < ActiveJob::Base
+    queue_as :low
+    def perform; end
+  end
+
+  def setup
+    @env = ENV_NAMES.to_h { |name| [name, ENV.delete(name)] }
+    @previous_storage = Flare.metric_storage
+    Flare.metric_storage = @storage = Flare::MetricStorage.new
+  end
+
+  def teardown
+    ENV.update(@env)
+    Flare.metric_storage = @previous_storage
+    Flare.configuration.process_type = nil
+    Flare.configuration.ignore_request = ->(_request) { false }
+    Flare::QueueTime::SidekiqMiddleware.instance_variable_set(:@installed, nil)
+  end
+
+  def test_a_request_waits_from_its_proxys_start_whatever_unit_it_uses
+    {
+      "t=1798000000.100" => 150,          # nginx, seconds
+      "1798000000100" => 150,             # Heroku, ms
+      "t=1798000000100" => 150,           # kamal-proxy and Thruster, ms
+      "t=1798000000100000" => 150,        # Fly, µs
+      "1798000000100000000" => 150,       # Render, ns
+      "t=1798000000.100, t=1798000000.200" => 150
+    }.each do |header, wait_ms|
+      request(header)
+      key, counter = drain.first
+
+      assert_equal [NOW.utc.min, "queue", "web", "", "request"], [key.bucket.min, key.namespace, key.service, key.target, key.operation], header
+      assert_equal [1, wait_ms], counter.values_at(:count, :sum_ms), header
+      assert_equal 1, counter[:latency_buckets].sum, header
+      assert_equal wait_ms, counter[:max_ms], header
+    end
+  end
+
+  def test_an_older_header_name_counts_too
+    Flare::QueueTime.record_request({ "HTTP_X_QUEUE_START" => "t=1798000000.000", "PATH_INFO" => "/" }, now: NOW)
+
+    assert_equal 250, drain.values.sole[:sum_ms]
+  end
+
+  def test_a_wait_that_cant_be_right_is_left_out
+    [nil, "", "garbage", "t=", "0", "t=1798000000", "1798000005250", "1797999000000", "t=99999999999999999999999"].each do |header|
+      request(header)
+      assert_empty drain, header.inspect
+    end
+  end
+
+  def test_a_clock_a_little_ahead_is_no_wait
+    request("1798000000900")
+
+    assert_equal 0, drain.values.sole[:sum_ms]
+  end
+
+  def test_time_uploading_the_body_isnt_waiting
+    request("1797999990250", "puma.request_body_wait" => 9_900)
+
+    assert_equal 100, drain.values.sole[:sum_ms]
+  end
+
+  def test_ignored_requests_dont_count
+    Flare.configuration.ignore_request = ->(request) { request.path == "/up" }
+
+    request("1798000000100", "PATH_INFO" => "/up")
+    request("1798000000100", "PATH_INFO" => "/flare/requests")
+    assert_empty drain
+    request("1798000000100", "PATH_INFO" => "/upload")
+    assert_equal 1, drain.size
+  end
+
+  def test_the_middleware_records_before_the_app_runs_and_never_breaks_it
+    seen = nil
+    app = Flare::QueueTime::Middleware.new(->(_env) { seen = drain; [200, {}, ["ok"]] })
+    header = "t=#{((Time.now.to_f - 0.5) * 1_000).round}"
+
+    assert_equal [200, {}, ["ok"]], app.call("HTTP_X_REQUEST_START" => header, "PATH_INFO" => "/")
+    assert_in_delta 500, seen.values.sole[:sum_ms], 100
+
+    Flare.configuration.ignore_request = ->(_request) { raise "boom" }
+    _, err = capture_io { 2.times { assert_equal 200, app.call("HTTP_X_REQUEST_START" => header, "PATH_INFO" => "/").first } }
+    assert_equal 1, err.scan("boom").size, "warns once per process"
+  ensure
+    Flare::QueueTime.instance_variable_set(:@warned_pid, nil)
+  end
+
+  def test_nothing_is_recorded_without_metrics
+    Flare.metric_storage = nil
+
+    assert_nil request("1798000000100")
+    assert_nil Flare::QueueTime.record_job(queue: "low", ready_at: NOW.to_r, now: NOW)
+  end
+
+  def test_a_job_waits_from_when_it_was_queued_or_due_whichever_is_later
+    skip unless ActiveJob.gem_version >= Flare::QueueTime::ActiveJobSubscriber::MIN_VERSION
+
+    now = Time.now
+    assert_in_delta 5_000, job_wait(enqueued_at: now - 5), 500
+    assert_in_delta 2_000, job_wait(enqueued_at: now - 600, scheduled_at: now - 2), 500
+    assert_in_delta 5_000, job_wait(enqueued_at: now - 5, scheduled_at: now - 600), 500, "a retry keeps the old time it was due"
+  end
+
+  def test_a_real_job_records_its_queue_as_it_starts
+    skip unless ActiveJob.gem_version >= Flare::QueueTime::ActiveJobSubscriber::MIN_VERSION
+
+    subscriber = Flare::QueueTime::ActiveJobSubscriber.new.start
+    data = LowJob.new.serialize.merge("enqueued_at" => (Time.now - 3).utc.iso8601(9))
+    ActiveJob::Base.execute(data)
+    key, counter = drain.first
+    assert_equal %w[worker low job], [key.service, key.target, key.operation]
+    assert_in_delta 3_000, counter[:sum_ms], 500
+
+    LowJob.perform_now
+    assert_empty drain, "never queued"
+  ensure
+    subscriber&.stop
+  end
+
+  def test_jobs_before_rails_7_1_dont_count
+    ActiveJob.stub(:gem_version, Gem::Version.new("7.0.8")) { assert_nil job_wait(enqueued_at: Time.now - 5) }
+  end
+
+  def test_sidekiq_jobs_count_once_from_sidekiqs_own_time
+    middleware = Flare::QueueTime::SidekiqMiddleware.new
+    [(Time.now.to_f - 4), ((Time.now.to_f - 4) * 1_000).round].each do |enqueued_at|
+      assert_equal :ran, middleware.call(Object.new, { "enqueued_at" => enqueued_at }, "mp3") { :ran }
+      key, counter = drain.first
+      assert_equal %w[worker mp3 job], [key.service, key.target, key.operation]
+      assert_in_delta 4_000, counter[:sum_ms], 500
+    end
+    assert_equal :ran, middleware.call(Object.new, {}, "mp3") { :ran }
+    assert_empty drain
+
+    Flare::QueueTime::SidekiqMiddleware.instance_variable_set(:@installed, true)
+    LowJob.stub(:queue_adapter_name, "sidekiq") { assert_nil job_wait(enqueued_at: Time.now - 5) }
+  end
+
+  def test_sidekiqs_middleware_goes_first_in_its_server_only
+    assert_nil Flare::QueueTime::SidekiqMiddleware.install
+
+    chain = Minitest::Mock.new
+    chain.expect(:prepend, nil, [Flare::QueueTime::SidekiqMiddleware])
+    config = Object.new
+    config.define_singleton_method(:server_middleware) { |&block| block.call(chain) }
+    sidekiq = Module.new
+    sidekiq.define_singleton_method(:configure_server) { |&block| block.call(config) }
+    Object.const_set(:Sidekiq, sidekiq)
+    Flare::QueueTime::SidekiqMiddleware.install
+
+    chain.verify
+    assert_predicate Flare::QueueTime::SidekiqMiddleware, :installed?
+  ensure
+    Object.send(:remove_const, :Sidekiq) if defined?(::Sidekiq)
+  end
+
+  def test_names_too_long_for_the_ingest_are_cut
+    Flare.configuration.process_type = "p" * 200
+    Flare::QueueTime.record_job(queue: "q" * 300, ready_at: NOW.to_r - 1, now: NOW)
+
+    key = drain.keys.sole
+    assert_equal [100, 255], [key.service.size, key.target.size]
+  end
+
+  def test_the_process_type_comes_from_the_platform
+    {
+      { "DYNO" => "web.1" } => "web",
+      { "DYNO" => "preview_worker.12" } => "preview_worker",
+      { "DYNO" => "pro-worker-6f7df4f44d-nq5pr" } => "pro-worker",
+      { "FLY_PROCESS_GROUP" => "worker", "FLY_MACHINE_ID" => "e784" } => "worker",
+      { "KAMAL_CONTAINER_NAME" => "preachindex-job-4f2a9c1", "KAMAL_VERSION" => "4f2a9c1" } => "job",
+      { "KAMAL_CONTAINER_NAME" => "my-shop-web-staging-4f2a9c1", "KAMAL_VERSION" => "4f2a9c1", "KAMAL_DESTINATION" => "staging" } => "web",
+      { "RENDER_SERVICE_NAME" => "shop-sidekiq" } => "shop-sidekiq",
+      { "RAILWAY_SERVICE_NAME" => "worker" } => "worker",
+      { "FLARE_PROCESS_TYPE" => "mailer", "DYNO" => "worker.1" } => "mailer",
+      {} => nil
+    }.each do |env, expected|
+      ENV_NAMES.each { |name| ENV.delete(name) }
+      ENV.update(env)
+      expected ? assert_equal(expected, Flare.configuration.process_type, env.inspect) : assert_nil(Flare.configuration.process_type)
+    end
+
+    ENV["DYNO"] = "worker.1"
+    Flare.configuration.process_type = "importer"
+    assert_equal "importer", Flare.configuration.process_type
+  end
+
+  def test_without_a_platform_its_web_or_worker_by_what_is_running
+    with_program_name("puma: cluster worker 0: 123 [app]") do
+      Flare::QueueTime.record_job(queue: "default", ready_at: NOW.to_r, now: NOW)
+      assert_equal "web", drain.keys.sole.service, "jobs run inside Puma"
+    end
+    with_program_name("bin/jobs") do
+      Flare::QueueTime.record_job(queue: "default", ready_at: NOW.to_r, now: NOW)
+      assert_equal "worker", drain.keys.sole.service
+    end
+  end
+
+  private
+
+  def request(header, env = {})
+    Flare::QueueTime.record_request({ "HTTP_X_REQUEST_START" => header, "PATH_INFO" => "/" }.merge(env).compact, now: NOW)
+  end
+
+  def job_wait(enqueued_at:, scheduled_at: nil)
+    job = LowJob.new
+    job.enqueued_at = enqueued_at
+    job.scheduled_at = scheduled_at
+    Flare::QueueTime::ActiveJobSubscriber.new.handle(job)
+    drain.values.first&.fetch(:sum_ms)
+  end
+
+  def drain
+    @storage.drain
+  end
+
+  def with_program_name(name)
+    previous = $PROGRAM_NAME
+    $PROGRAM_NAME = name
+    yield
+  ensure
+    $PROGRAM_NAME = previous
+  end
+end
