@@ -176,7 +176,7 @@ If [`flare-cli agent`](https://github.com/verygoodsoftwarellc/flare-cli#host-met
 
 Heroku's one-off dynos (`heroku run`, Scheduler, release phase and builds) don't send system metrics, since each run would show up as a new host. Their requests, jobs, errors and traces are still sent.
 
-### Time waiting
+### Queue time
 
 Before your app runs a request or a job, it waits for a free process. Flare records how long, by process type, so you can tell "the code is slow" from "there aren't enough processes". It's on whenever metrics are, and shows on your environment's Web and Jobs pages.
 
