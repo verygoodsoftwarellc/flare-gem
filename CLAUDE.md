@@ -38,7 +38,7 @@ Metrics are lightweight aggregated counters computed from spans in-memory. The `
 
 The `MetricFlusher` drains the storage every 60s and the `MetricSubmitter` posts gzipped JSON to `POST {url}/api/metrics` with `Authorization: Bearer {FLARE_KEY}`. Only runs if both `url` and `key` are configured.
 
-- **queue** - How long work waited before a process picked it up (namespace=queue, service=process type from `Configuration#process_type`, target=job queue or blank, operation=`request`/`job`). Not from spans: `QueueTime::Middleware` (first in the stack, reads `X-Request-Start`), `QueueTime::ActiveJobSubscriber` and `QueueTime::SidekiqMiddleware` record it as the work starts. The ingest Worker works out `slow_count` from the buckets, so the gem never decides what's too long.
+- **queue** - How long work waited before a process picked it up (namespace=queue, service=process type from `Configuration#process_type`, target=job queue or blank, operation=`request`/`job`). Not from spans: `QueueTime::Middleware` (first in the stack, reads `X-Request-Start`, or `X-Queue-Start` without it), `QueueTime::ActiveJobSubscriber` and `QueueTime::SidekiqMiddleware` record it as the work starts, and apps call `Flare.record_queue_time` for other job runners. The ingest Worker works out `slow_count` from the buckets, so the gem never decides what's too long.
 
 Web, job and queue metrics also send `latency_buckets` (counts in the 17 fixed buckets of `MetricCounter::LATENCY_EDGES_MS`, trailing zeros dropped, adding up exactly to `count`) and `max_ms`. Other namespaces send neither. Such a counter's count is its buckets' sum, so a drain racing a request can't send a mismatch; a count added without buckets drops the pair for that metric.
 

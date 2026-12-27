@@ -246,6 +246,24 @@ module Flare
     ErrorTracker.current&.report(exception, handled: handled, context: context)
     nil
   end
+
+  # Records how long a job waited for a process, for a job runner Flare
+  # doesn't measure on its own, as it does Active Job and Sidekiq. Call it as
+  # the job starts.
+  #
+  #   Flare.record_queue_time(queue: "low", enqueued_at: job.created_at)
+  #
+  # enqueued_at is when the job was queued or, if that's later, due: a Time or
+  # seconds since the epoch. nil records nothing. Never raises.
+  def record_queue_time(enqueued_at:, queue: "default")
+    if enqueued_at.is_a?(String)
+      QueueTime.warn_once(ArgumentError.new("enqueued_at must be a Time or seconds since the epoch, not a String"))
+    else
+      QueueTime.record_job(queue: queue, ready_at: enqueued_at)
+    end
+    nil
+  end
+
   def trace_health_reporter = @trace_health_reporter
 
   # Manually flush metrics (useful for testing or forced flushes).

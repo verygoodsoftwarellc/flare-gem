@@ -17,8 +17,10 @@ module Flare
     REQUEST = "request"
     JOB = "job"
 
-    # Set by the proxy.
+    # Set by the proxy. The second only counts without the first: a proxy that
+    # sets its own X-Request-Start can still pass on a client's X-Queue-Start.
     HEADER = "HTTP_X_REQUEST_START"
+    FALLBACK_HEADER = "HTTP_X_QUEUE_START"
     # How long Puma waited for the request's body, in ms: the client's upload,
     # not a busy app.
     BODY_WAIT = "puma.request_body_wait"
@@ -34,8 +36,8 @@ module Flare
     module_function
 
     def record_request(env, now: Time.now)
-      return unless Flare.metric_storage && env[HEADER]
-      return unless (started_at = parse_header(env[HEADER])) && !Flare.ignore_request?(env)
+      return unless Flare.metric_storage && (header = env[HEADER] || env[FALLBACK_HEADER])
+      return unless (started_at = parse_header(header)) && !Flare.ignore_request?(env)
 
       record(REQUEST, now: now, wait_ms: (now.to_r - started_at) * 1_000 - env[BODY_WAIT].to_i)
     rescue StandardError => e

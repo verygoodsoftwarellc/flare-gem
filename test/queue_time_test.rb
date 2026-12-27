@@ -48,6 +48,16 @@ class QueueTimeTest < Minitest::Test
     end
   end
 
+  def test_the_other_header_only_counts_without_the_first
+    request(nil, "HTTP_X_QUEUE_START" => "t=1798000000.100")
+    assert_equal 150, drain.values.sole[:sum_ms]
+
+    request("1798000000200", "HTTP_X_QUEUE_START" => "t=1798000000.100")
+    assert_equal 50, drain.values.sole[:sum_ms], "a client can send the other"
+    request("t=1798000000", "HTTP_X_QUEUE_START" => "t=1798000000.100")
+    assert_empty drain, "the proxy's own is no use, which doesn't make the other one right"
+  end
+
   def test_a_forked_child_starts_flushing_with_its_first_wait
     restarts = 0
     Flare.stub(:after_fork, -> { restarts += 1 }) do
@@ -124,6 +134,7 @@ class QueueTimeTest < Minitest::Test
 
     assert_nil request("1798000000100")
     assert_nil Flare::QueueTime.record_job(queue: "low", ready_at: NOW.to_r, now: NOW)
+    assert_nil Flare.record_queue_time(queue: "low", enqueued_at: Time.now)
   end
 
   def test_a_job_waits_from_when_it_was_queued_or_due_whichever_is_later
@@ -149,6 +160,31 @@ class QueueTimeTest < Minitest::Test
     assert_empty drain, "never queued"
   ensure
     subscriber&.stop
+  end
+
+  def test_an_app_can_record_a_job_flare_doesnt_measure
+    { Time.now - 5 => 5_000, (Time.now - 5).to_f => 5_000, Time.now.to_i - 5 => 5_500 }.each do |enqueued_at, wait_ms|
+      assert_nil Flare.record_queue_time(queue: :low, enqueued_at: enqueued_at)
+      key, counter = drain.first
+      assert_equal %w[queue worker low job], [key.namespace, key.service, key.target, key.operation]
+      assert_in_delta wait_ms, counter[:sum_ms], 1_000, enqueued_at.class
+    end
+
+    Flare.record_queue_time(enqueued_at: Time.now)
+    assert_equal "default", drain.keys.sole.target
+    Flare.record_queue_time(enqueued_at: nil)
+    assert_empty drain
+  end
+
+  def test_recording_a_job_never_raises_and_says_whats_wrong_once
+    ["2026-12-27T10:00:00Z", Object.new].each do |enqueued_at|
+      Flare::QueueTime.instance_variable_set(:@warned_pid, nil)
+      _, err = capture_io { 2.times { assert_nil Flare.record_queue_time(enqueued_at: enqueued_at) } }
+      assert_equal 1, err.scan(/^\[Flare::QueueTime\] \w+Error: /).size, err
+    end
+    assert_empty drain
+  ensure
+    Flare::QueueTime.instance_variable_set(:@warned_pid, nil)
   end
 
   def test_jobs_before_rails_7_1_dont_count
