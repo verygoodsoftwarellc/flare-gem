@@ -256,11 +256,12 @@ module Flare
   # enqueued_at is when the job was queued or, if that's later, due: a Time or
   # seconds since the epoch. nil records nothing. Never raises.
   def record_queue_time(enqueued_at:, queue: "default")
-    if enqueued_at.is_a?(String)
-      QueueTime.warn_once(ArgumentError.new("enqueued_at must be a Time or seconds since the epoch, not a String"))
-    else
-      QueueTime.record_job(queue: queue, ready_at: enqueued_at)
-    end
+    raise ArgumentError, "enqueued_at must be a Time or seconds since the epoch, not a String" if enqueued_at.is_a?(String)
+
+    QueueTime.record_job(queue: queue, ready_at: enqueued_at)
+    nil
+  rescue StandardError => e
+    QueueTime.warn_once(e)
     nil
   end
 

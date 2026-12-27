@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "metric_key"
+require_relative "utf8"
 require_relative "system_metrics/reporter"
 
 module Flare
@@ -98,8 +99,9 @@ module Flare
     end
     private_class_method :detect_forking
 
+    # A copy, since MetricKey freezes what it's given and an app can pass its own.
     def fit(name, max)
-      SystemMetrics::Reporter.fit(name.to_s, max)
+      -SystemMetrics::Reporter.fit(UTF8.scrub(name.to_s), max)
     end
     private_class_method :fit
 

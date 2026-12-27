@@ -205,7 +205,24 @@ For a job runner Flare doesn't measure, like plain Resque, Shoryuken or your own
 Flare.record_queue_time(queue: "low", enqueued_at: job.created_at)
 ```
 
-`enqueued_at` is when the job was queued or, if that's later, due: a `Time` or seconds since the epoch. Leave out Active Job and Sidekiq jobs, which are already counted. Resque runs each job in a process that exits without sending its metrics, so call `Flare.force_flush` at the end of the job there.
+`enqueued_at` is when the job was queued or, if that's later, due: a `Time` or seconds since the epoch. Leave out jobs Flare already counts: Sidekiq's, and Active Job's on Rails 7.1 or newer.
+
+Resque doesn't keep when a job was queued, so pass it along. It also ends each job's process before metrics are sent, so flush them there:
+
+```ruby
+class ResizeImage
+  @queue = :low
+
+  def self.perform(image_id, enqueued_at)
+    Flare.record_queue_time(queue: @queue, enqueued_at: enqueued_at)
+    # ...
+  ensure
+    Flare.force_flush
+  end
+end
+
+Resque.enqueue(ResizeImage, image.id, Time.now.to_f)
+```
 
 ### Ignored errors
 

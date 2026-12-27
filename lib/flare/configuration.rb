@@ -184,6 +184,7 @@ module Flare
 
     # Blank is unset: the ingest refuses a whole flush over a blank one.
     def process_type=(value)
+      @process_type_resolved = false
       @process_type = value.to_s.empty? ? nil : value.to_s
     end
 

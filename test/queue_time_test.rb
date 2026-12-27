@@ -176,8 +176,17 @@ class QueueTimeTest < Minitest::Test
     assert_empty drain
   end
 
+  def test_an_apps_queue_name_is_copied_and_always_sendable
+    queue = +"low"
+    Flare.record_queue_time(queue: queue, enqueued_at: Time.now)
+    refute_predicate queue, :frozen?
+
+    Flare.record_queue_time(queue: "caf\xE9".b, enqueued_at: Time.now)
+    assert_equal ["low", "caf\uFFFD"], drain.keys.map(&:target).sort_by(&:size)
+  end
+
   def test_recording_a_job_never_raises_and_says_whats_wrong_once
-    ["2026-12-27T10:00:00Z", Object.new].each do |enqueued_at|
+    ["2026-12-27T10:00:00Z", Object.new, BasicObject.new].each do |enqueued_at|
       Flare::QueueTime.instance_variable_set(:@warned_pid, nil)
       _, err = capture_io { 2.times { assert_nil Flare.record_queue_time(enqueued_at: enqueued_at) } }
       assert_equal 1, err.scan(/^\[Flare::QueueTime\] \w+Error: /).size, err
@@ -265,6 +274,8 @@ class QueueTimeTest < Minitest::Test
     assert_equal "importer", config.process_type
     config.process_type = ""
     assert_equal "worker", config.process_type, "the ingest refuses a whole flush over a blank one"
+    config.process_type = ""
+    assert_equal "worker", config.process_type, "even once it's been read"
   end
 
   def test_without_a_platform_its_web_or_worker_by_what_is_running
