@@ -176,6 +176,54 @@ If [`flare-cli agent`](https://github.com/verygoodsoftwarellc/flare-cli#host-met
 
 Heroku's one-off dynos (`heroku run`, Scheduler, release phase and builds) don't send system metrics, since each run would show up as a new host. Their requests, jobs, errors and traces are still sent.
 
+### Queue time
+
+Before your app runs a request or a job, it waits for a free process. Flare records how long, by process type, so you can tell "the code is slow" from "there aren't enough processes". It's on whenever metrics are, and shows on your environment's Web and Jobs pages.
+
+- **Requests** need a proxy that says when each one arrived, in an `X-Request-Start` header, or `X-Queue-Start` when that's the only one. Heroku, Fly, Render, kamal-proxy and Thruster send it. For nginx, add this next to your `proxy_pass`:
+
+  ```nginx
+  proxy_set_header X-Request-Start "t=${msec}";
+  ```
+
+  Fly's starts at its edge, so it includes the trip to your app. Time spent uploading a request's body (as Puma measures it) isn't counted, and neither is a start that's in the future or over 5 minutes ago.
+- **Jobs** are measured from when they were queued or, if they were scheduled for later, due. That works with Active Job on Rails 7.1 or newer, on any backend, and with Sidekiq, which counts scheduled jobs and retries from when it moves them to their queue.
+
+Each process records waits under its own type: the Procfile entry on Heroku (`worker`), the process group on Fly, the role in Kamal, or the service name on Render and Railway. Anywhere else a web server is `web` and anything else running jobs is `worker`. To name it yourself, set `FLARE_PROCESS_TYPE`, or:
+
+```ruby
+Flare.configure do |config|
+  config.process_type = "mailer"
+end
+```
+
+Do that for a Kamal role with a hyphen: `low-priority` shows up as `priority`, since nothing says where the app's name ends and the role starts.
+
+For a job runner Flare doesn't measure, like plain Resque, Shoryuken or your own, record it as each job starts:
+
+```ruby
+Flare.record_queue_time(queue: "low", enqueued_at: job.created_at)
+```
+
+`enqueued_at` is when the job was queued or, if that's later, due: a `Time` or seconds since the epoch. Leave out jobs Flare already counts: Sidekiq's, and Active Job's on Rails 7.1 or newer.
+
+Resque doesn't keep when a job was queued, so pass it along. It also ends each job's process before metrics are sent, so flush them there:
+
+```ruby
+class ResizeImage
+  @queue = :low
+
+  def self.perform(image_id, enqueued_at)
+    Flare.record_queue_time(queue: @queue, enqueued_at: enqueued_at)
+    # ...
+  ensure
+    Flare.force_flush
+  end
+end
+
+Resque.enqueue(ResizeImage, image.id, Time.now.to_f)
+```
+
 ### Ignored errors
 
 `config.ignore_errors` is the one list of exceptions Flare ignores: they don't count as failures in metrics and don't become errors. A subclass of a listed class is ignored too. A span that ends with one still counts toward throughput and duration, just not the error rate, and traces still record the exception. A request that returns a 5xx always counts as failed.

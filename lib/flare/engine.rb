@@ -9,6 +9,10 @@ module Flare
       ENV["FLARE_KEY"] ||= app.credentials.dig(:flare, :key)
     end
 
+    initializer "flare.sidekiq", before: :load_config_initializers do
+      Flare::QueueTime::SidekiqMiddleware.install
+    end
+
     # Serve static assets from the engine's public directory
     initializer "flare.static_assets" do |app|
       app.middleware.use(
@@ -25,6 +29,10 @@ module Flare
       Flare.configure_opentelemetry
     end
 
+    initializer "flare.queue_time", after: "flare.opentelemetry", before: :build_middleware_stack do |app|
+      app.middleware.insert_before(0, Flare::QueueTime::Middleware)
+    end
+
     # Phase 2: Start background threads after all initializers have run
     # so user config (metrics_enabled, tracing_enabled, flush_interval,
     # tracing_poll_interval, subscribe_patterns, etc.) is applied.
@@ -32,6 +40,7 @@ module Flare
       Flare.subscribe_to_custom_patterns
       Flare.start_rule_manager
       Flare.start_metrics_flusher
+      Flare.start_queue_time
       Flare.subscribe_to_error_reporter
     end
 

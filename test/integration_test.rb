@@ -297,6 +297,27 @@ class IntegrationTest < Minitest::Test
     end
   end
 
+  def test_sidekiq_middleware_installs_before_the_apps_initializers
+    names = Flare::Engine.instance.initializers.select { |initializer| initializer.name == "flare.sidekiq" }
+
+    assert_equal [:load_config_initializers], names.map(&:before)
+  end
+
+  def test_how_long_a_request_waited_is_recorded_first_thing_in_the_stack
+    assert_equal Flare::QueueTime::Middleware, Rails.application.middleware.first.klass
+
+    previous = Flare.metric_storage
+    Flare.metric_storage = Flare::MetricStorage.new
+    header "X-Request-Start", "t=#{((Time.now.to_f - 0.4) * 1_000).round}"
+    get "/no-such-page"
+
+    key, counter = Flare.metric_storage.drain.find { |metric, _| metric.namespace == "queue" }
+    assert_equal ["web", "", "request"], [key.service, key.target, key.operation]
+    assert_in_delta 400, counter[:sum_ms], 300
+  ensure
+    Flare.metric_storage = previous
+  end
+
   def test_requests_index_empty
     get "/flare/requests"
 

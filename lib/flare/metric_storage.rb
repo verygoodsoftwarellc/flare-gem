@@ -62,7 +62,6 @@ module Flare
       after_fork
     end
 
-    # Web and job counters also count latency buckets.
     def counter_for(key)
       @storage.compute_if_absent(key) do
         MetricCounter.new(latency: MetricCounter::LATENCY_NAMESPACES.include?(key.namespace))

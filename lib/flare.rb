@@ -14,6 +14,7 @@ require_relative "flare/metric_storage"
 require_relative "flare/metric_span_processor"
 require_relative "flare/redis_statement_processor"
 require_relative "flare/metric_flusher"
+require_relative "flare/queue_time"
 require_relative "flare/backoff_policy"
 require_relative "flare/metric_submitter"
 require_relative "flare/recording_batch_span_processor"
@@ -245,6 +246,25 @@ module Flare
     ErrorTracker.current&.report(exception, handled: handled, context: context)
     nil
   end
+
+  # Records how long a job waited for a process, for a job runner Flare
+  # doesn't measure on its own, as it does Active Job and Sidekiq. Call it as
+  # the job starts.
+  #
+  #   Flare.record_queue_time(queue: "low", enqueued_at: job.created_at)
+  #
+  # enqueued_at is when the job was queued or, if that's later, due: a Time or
+  # seconds since the epoch. nil records nothing. Never raises.
+  def record_queue_time(enqueued_at:, queue: "default")
+    raise ArgumentError, "enqueued_at must be a Time or seconds since the epoch, not a String" if enqueued_at.is_a?(String)
+
+    QueueTime.record_job(queue: queue, ready_at: enqueued_at)
+    nil
+  rescue StandardError => e
+    QueueTime.warn_once(e)
+    nil
+  end
+
   def trace_health_reporter = @trace_health_reporter
 
   # Manually flush metrics (useful for testing or forced flushes).
@@ -277,6 +297,16 @@ module Flare
     @metric_flusher&.after_fork
     @rule_manager&.after_fork
     ErrorTracker.current&.after_fork
+  end
+
+  # Flare's own dashboard and assets, not app routes like /flares, and
+  # whatever the app ignores. Asked twice a request, so the app's answer is kept.
+  def ignore_request?(env)
+    env.fetch("flare.ignore_request") do
+      request = Rack::Request.new(env)
+      path = request.path
+      env["flare.ignore_request"] = path == "/flare" || path.start_with?("/flare/", "/flare-assets/") || configuration.ignore_request.call(request)
+    end
   end
 
   # Configure OpenTelemetry SDK and instrumentations. Must run before the
@@ -327,14 +357,7 @@ module Flare
       # Gemfile and they'll be picked up automatically.
       c.use_all(
         "OpenTelemetry::Instrumentation::Rack" => {
-          untraced_requests: ->(env) {
-            request = Rack::Request.new(env)
-            # Skip Flare's own dashboard and assets, not app routes like /flares.
-            path = request.path
-            return true if path == "/flare" || path.start_with?("/flare/", "/flare-assets/")
-
-            configuration.ignore_request.call(request)
-          }
+          untraced_requests: method(:ignore_request?)
         },
         # The key is what groups Redis calls. RedisStatementProcessor reduces the
         # statement to the command and the key's first segment.
@@ -523,6 +546,14 @@ module Flare
     else
       log "Metrics submission not configured (missing url or key)"
     end
+  end
+
+  # Record how long Active Job's jobs waited. Requests' and Sidekiq's come from
+  # middleware, installed before user configuration has run.
+  def start_queue_time
+    return if @queue_time_subscriber || !configuration.metrics_enabled
+
+    @queue_time_subscriber = QueueTime::ActiveJobSubscriber.new.start
   end
 
   def system_metrics_reporter
