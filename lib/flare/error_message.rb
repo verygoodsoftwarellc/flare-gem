@@ -251,12 +251,13 @@ module Flare
     end
 
     def filter_ipv6(run)
-      address = [run, run.chomp(":"), run.sub(/:\d{1,5}:?\z/, "")].find { |candidate| public_ip?(candidate) }
+      address = [run, run.chomp(":"), run.sub(/:\d{1,5}:*\z/, "")].find { |candidate| public_ip?(candidate) }
       address ? run.sub(address, FILTERED) : run
     end
 
     def public_ip?(text)
       address = IPAddr.new(text)
+      address = address.native if address.ipv4_mapped?
       return PUBLIC_IPV6.any? { |range| range.include?(address) } if address.ipv6?
 
       !(address.private? || address.loopback? || address.link_local?)
