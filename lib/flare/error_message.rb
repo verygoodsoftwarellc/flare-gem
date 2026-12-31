@@ -86,7 +86,6 @@ module Flare
     # A run of hex groups that may be an address with a port or a colon after
     # it, which only parsing can tell apart. See filter_ipv6.
     IPV6 = /(?<![\w:.])(?=[\h:]*\d)(?:\h{0,4}:){2}[\h:]*+(?!\w)/
-    AFTER_IPV6 = [/\z/, /:\z/, /:\d{1,5}\z/, /:\d{1,5}:\z/].freeze
     # A token is a long run of letters and digits that changes between upper,
     # lower and digit often, like 9f86d081884c7d65 or sk3Jx9Qm2Lp7Vt5RwB8n,
     # and unlike OAuth2AuthorizationCode.
@@ -250,11 +249,8 @@ module Flare
     end
 
     def filter_ipv6(run)
-      AFTER_IPV6.each do |ending|
-        address = run.sub(ending, "")
-        return "#{FILTERED}#{run.delete_prefix(address)}" if public_ip?(address)
-      end
-      run
+      address = [run, run.chomp(":"), run.sub(/:\d{1,5}:?\z/, "")].find { |candidate| public_ip?(candidate) }
+      address ? run.sub(address, FILTERED) : run
     end
 
     def public_ip?(text)
