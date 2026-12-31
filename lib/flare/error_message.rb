@@ -85,7 +85,9 @@ module Flare
     IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)/
     # A run of hex groups that may be an address with a port or a colon after
     # it, which only parsing can tell apart. See filter_ipv6.
-    IPV6 = /(?<![\w:.])(?=[\h:]*\d)(?:\h{0,4}:){2}[\h:]*(?:(?![\w:])|(?<=\h:)(?!:))/
+    IPV6 = /(?<![\w:.])(?=[\h:]*\d)(?:\h{0,4}:){2}[\h:]*(?:(?<=:)|(?!\w))/
+    # Global unicast, and NAT64, which wraps a public IPv4 address.
+    PUBLIC_IPV6 = [IPAddr.new("2000::/3"), IPAddr.new("64:ff9b::/96")].freeze
     # A token is a long run of letters and digits that changes between upper,
     # lower and digit often, like 9f86d081884c7d65 or sk3Jx9Qm2Lp7Vt5RwB8n,
     # and unlike OAuth2AuthorizationCode.
@@ -255,7 +257,9 @@ module Flare
 
     def public_ip?(text)
       address = IPAddr.new(text)
-      !(address.private? || address.loopback? || address.link_local? || address.to_i.zero?)
+      return PUBLIC_IPV6.any? { |range| range.include?(address) } if address.ipv6?
+
+      !(address.private? || address.loopback? || address.link_local?)
     rescue IPAddr::Error
       false
     end
