@@ -83,7 +83,11 @@ module Flare
     # another group. See card?.
     CARD = /(?<![\w-])\d(?:[ -]?\d){12,30}(?![\w-])/
     IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)/
-    IPV6 = /(?<![\w:.])(?=[\h:]*\d)(?:\h{0,4}:){2,7}\h{0,4}(?![\w:])/
+    # A run of hex groups that may be an address with a port or a colon after
+    # it, which only parsing can tell apart. See filter_ipv6.
+    IPV6 = /(?<![\w:.])(?=[\h:]*\d)(?:\h{0,4}:){2}[\h:]*(?:(?<=:)|(?!\w))/
+    # Global unicast, and NAT64, which wraps a public IPv4 address.
+    PUBLIC_IPV6 = [IPAddr.new("2000::/3"), IPAddr.new("64:ff9b::/96")].freeze
     # A token is a long run of letters and digits that changes between upper,
     # lower and digit often, like 9f86d081884c7d65 or sk3Jx9Qm2Lp7Vt5RwB8n,
     # and unlike OAuth2AuthorizationCode.
@@ -145,7 +149,7 @@ module Flare
       text = text.gsub(SSN, FILTERED).gsub(PHONE, FILTERED)
       text = text.gsub(CARD) { |found| card?(found) ? FILTERED : found }
       text = text.gsub(IPV4) { |found| public_ip?(found) ? FILTERED : found }
-      text = text.gsub(IPV6) { |found| public_ip?(found) ? FILTERED : found }
+      text = text.gsub(IPV6) { |found| filter_ipv6(found) }
       text = text.gsub(WORD_LIKE) { |found| token?(found) ? FILTERED : found }
       text.gsub(ANY_QUOTED) { |found| found.match?(/[[:space:]]/) ? FILTERED : found }
     end
@@ -246,8 +250,16 @@ module Flare
       (sum % 10).zero?
     end
 
+    def filter_ipv6(run)
+      address = [run, run.chomp(":"), run.sub(/:\d{1,5}:*\z/, "")].find { |candidate| public_ip?(candidate) }
+      address ? run.sub(address, FILTERED) : run
+    end
+
     def public_ip?(text)
       address = IPAddr.new(text)
+      address = address.native if address.ipv4_mapped?
+      return PUBLIC_IPV6.any? { |range| range.include?(address) } if address.ipv6?
+
       !(address.private? || address.loopback? || address.link_local?)
     rescue IPAddr::Error
       false

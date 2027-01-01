@@ -53,6 +53,28 @@ class ErrorMessageTest < Minitest::Test
     assert_equal "DETAIL:  Failing row contains #{F}", filtered("DETAIL:  Failing row contains (1, Jane Smith, jane")
   end
 
+  def test_filtered_takes_out_public_ipv6_addresses_next_to_a_port_or_colon
+    assert_equal "to #{F}:443 (execution expired)", filtered("to 2606:2800:220:1:248:1893:25c8:1946:443 (execution expired)")
+    assert_equal "from #{F}:54321 closed", filtered("from 2001:4860:4860::8888:54321 closed")
+    assert_equal "to #{F}: timed out", filtered("to 2001:4860:4860::8888: timed out")
+    assert_equal "to #{F}:443: timed out", filtered("to 2606:2800:220:1:248:1893:25c8:1946:443: timed out")
+    assert_equal "to #{F}:443 failed", filtered("to 2606:4700:::443 failed")
+    assert_equal "to [#{F}]:443 failed", filtered("to [2606:4700::1]:443 failed")
+    assert_equal "to #{F} or #{F} failed", filtered("to 64:ff9b::5db8:d822 or ::ffff:5db8:d822 failed")
+    assert_equal "#{F}:443::timeout", filtered("2606:2800:220:1:248:1893:25c8:1946:443::timeout")
+    assert_equal "peer #{F}:timeout, #{F}:failed", filtered("peer 2606:4700::1:timeout, 2606:4700::1:failed")
+  end
+
+  def test_filtered_keeps_colons_that_are_not_a_public_ipv6_address
+    [
+      "bind to :::3000",
+      "on ::1:3000, ::ffff:a00:1, ::1:54321 and ::1: refused, fd00::1:54321, fe80::1: down",
+      "at 12:30:45: late, 12:30:45:123 and 00:1b:44:11:3a:b7: down",
+      "E2E::Login or B2B::Feed: cache miss B2B::Feed:latest",
+      "fingerprint ab:12:cd:34:ef:56:78:90:ab:12:cd:34:ef:56:78:90",
+    ].each { |message| assert_equal message, filtered(message) }
+  end
+
   def test_filtered_takes_out_quoted_text_with_a_space
     assert_equal "Duplicate entry #{F} for key 'users.index_users_on_name'",
                  filtered("Duplicate entry 'Jane Smith' for key 'users.index_users_on_name'")
