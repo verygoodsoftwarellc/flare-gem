@@ -57,9 +57,10 @@ To enable metrics, set `FLARE_KEY` in your environment (get one at [flare.am](ht
 
 ### CLI Commands
 
+`flare` is for the app you're in. [`flare-cli`](https://github.com/verygoodsoftwarellc/flare-cli) is for your Flare account, from anywhere.
+
 ```bash
 flare setup    # Authenticate and configure Flare
-flare connect  # Connect your AI assistants to Flare
 flare doctor   # Check your setup for issues
 flare status   # Show current configuration
 flare requests # List recent requests from local development spans
@@ -106,7 +107,7 @@ Ask your AI assistant about your app in production: which endpoints got slower, 
 https://flare.am/mcp
 ```
 
-`bundle exec flare connect` adds it to Claude Code, Codex and Grok Build (formerly Cursor), and each one signs in to Flare the first time it connects. For Claude on the web and desktop, VS Code and other clients, see [the setup page](https://flare.am/docs/mcp).
+`flare setup` offers to add it to Claude Code, Codex and the Grok Build editor (formerly Cursor). To add it yourself, or for Claude on the web and desktop, VS Code and other clients, see [the setup page](https://flare.am/docs/mcp). You sign in to Flare the first time each one connects.
 
 ### Coding agents
 
