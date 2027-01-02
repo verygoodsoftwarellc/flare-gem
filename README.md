@@ -45,7 +45,7 @@ The setup command will:
 1. Authenticate with flare.am to configure metrics
 2. Create a config initializer with sensible defaults
 3. Update .gitignore
-4. Offer to connect Claude Code, Codex and Cursor to Flare's MCP server, so you can ask your AI assistant about your app's performance. Each one signs in to Flare the first time it connects.
+4. Offer to connect Claude Code, Codex and Grok Build (formerly Cursor) to [Flare's MCP server](#mcp-server)
 
 Start your Rails server and visit `/flare` to see the dashboard.
 
@@ -57,9 +57,10 @@ To enable metrics, set `FLARE_KEY` in your environment (get one at [flare.am](ht
 
 ### CLI Commands
 
+`flare` is for the app you're in. [`flare-cli`](https://github.com/verygoodsoftwarellc/flare-cli) is for your Flare account, from anywhere.
+
 ```bash
 flare setup    # Authenticate and configure Flare
-flare connect  # Connect your AI assistants to Flare
 flare doctor   # Check your setup for issues
 flare status   # Show current configuration
 flare requests # List recent requests from local development spans
@@ -98,9 +99,19 @@ GET /posts  200  48.2ms  PostsController#index  4bf92f3577b34da6a3ce929d0e0e4736
 
 All three commands take `--json` for machine-readable output and `--db PATH` if you changed `database_path`.
 
+### MCP server
+
+Ask your AI assistant about your app in production: which endpoints got slower, which jobs fail the most, what changed in the last deploy. Flare's MCP server is at:
+
+```
+https://flare.am/mcp
+```
+
+`flare setup` offers to add it to Claude Code, Codex and the Grok Build editor (formerly Cursor). To add it yourself, or for Claude on the web and desktop, VS Code and other clients, see [the setup page](https://flare.am/docs/mcp). You sign in to Flare the first time each one connects.
+
 ### Coding agents
 
-Add something like this to your app's `AGENTS.md` or `CLAUDE.md` so coding agents (Claude Code, Codex, Cursor) use these commands:
+Add something like this to your app's `AGENTS.md` or `CLAUDE.md` so coding agents (Claude Code, Codex, Grok Build) use these commands:
 
 ```markdown
 ## Checking performance
